@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     SIMULATION_TICK_SECONDS: float = 1.0
     RIDER_STEP_DEG: float = 0.0006
     SIMULATION_ENABLED: bool = True
+    AUTO_SEED_ON_EMPTY: bool = True  # seed demo data on startup when the users table is empty
 
     @field_validator("DATABASE_URL")
     @classmethod

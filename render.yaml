@@ -1,0 +1,37 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+databases:
+  - name: swiftops-db
+    plan: free
+    databaseName: swiftops
+    user: swiftops
+
+services:
+  - type: web
+    name: swiftops-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # Single process: the dispatch lock + simulation loop are per-process.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL # postgresql:// is rewritten to postgresql+asyncpg:// in config.py
+        fromDatabase:
+          name: swiftops-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: ACCESS_TOKEN_EXPIRE_MINUTES
+        value: "1440"
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: AUTO_SEED_ON_EMPTY
+        value: "true"
+      - key: SIMULATION_ENABLED
+        value: "true"

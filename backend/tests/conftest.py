@@ -3,6 +3,7 @@ import os
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./test.db"
 os.environ["JWT_SECRET"] = "test-secret"
 os.environ["SIMULATION_ENABLED"] = "false"
+os.environ["AUTO_SEED_ON_EMPTY"] = "false"  # tests control their own data; seed_if_empty is tested directly
 
 import pytest  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402

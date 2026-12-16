@@ -12,6 +12,7 @@ from app.config import settings
 from app.database import engine, init_db
 from app.realtime import sio
 from app.routers import analytics, auth, orders, riders, stores
+from app.seed import seed_if_empty
 from app.services.simulation import run_simulation
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -22,6 +23,8 @@ logger = logging.getLogger("swiftops")
 async def lifespan(_: FastAPI):
     await init_db()
     logger.info("Database tables ensured")
+    if settings.AUTO_SEED_ON_EMPTY and await seed_if_empty():
+        logger.info("Empty database auto-seeded with demo data")
     sim_task = asyncio.create_task(run_simulation()) if settings.SIMULATION_ENABLED else None
     try:
         yield
@@ -35,10 +38,12 @@ async def lifespan(_: FastAPI):
 
 fastapi_app = FastAPI(title="SwiftOps API", version="0.2.0", lifespan=lifespan)
 
+# Auth is bearer-token (no cookies); browsers reject "*" combined with credentials, so drop them for wildcard.
+_wildcard_cors = "*" in settings.cors_origins_list
 fastapi_app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
+    allow_origins=["*"] if _wildcard_cors else settings.cors_origins_list,
+    allow_credentials=not _wildcard_cors,
     allow_methods=["*"],
     allow_headers=["*"],
 )

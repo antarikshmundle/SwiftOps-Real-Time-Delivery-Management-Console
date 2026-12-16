@@ -4,17 +4,21 @@
     python -m app.seed --reset   # drop & recreate all tables, then seed
 """
 import asyncio
+import logging
 import random
 import sys
 from datetime import datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app.auth import hash_password
 from app.database import Base, SessionLocal, engine, init_db
 from app.models import ACTIVE_ORDER_STATUSES, Order, Rider, Store, User, utcnow
+
+logger = logging.getLogger("swiftops.seed")
 
 ADMIN = {"name": "Admin", "email": "admin@swiftops.dev", "password": "admin123"}
 RIDER_PASSWORD = "rider123"
@@ -117,14 +121,8 @@ async def sync_rider_counts(db) -> None:
         await db.execute(update(Rider).where(Rider.id == rider_id).values(active_orders_count=n))
 
 
-async def seed(reset: bool = False) -> None:
-    if reset:
-        from app import models  # noqa: F401
-
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.drop_all)
-    await init_db()
-
+async def _seed_data() -> dict[str, int]:
+    """Insert missing demo data (tables must exist). Returns order counts by status."""
     rng = random.Random(42)
     async with SessionLocal() as db:
         if not await db.scalar(select(User).where(User.email == ADMIN["email"])):
@@ -160,8 +158,33 @@ async def seed(reset: bool = False) -> None:
         await db.commit()
 
         counts = dict((await db.execute(select(Order.status, func.count()).group_by(Order.status))).all())
+    logger.info("Seed complete: %d stores, %d riders, orders=%s", len(stores), len(riders), counts)
+    return counts
+
+
+async def seed_if_empty() -> bool:
+    """App-startup hook (AUTO_SEED_ON_EMPTY=true): seed only a database with no users. Returns True if seeded."""
+    async with SessionLocal() as db:
+        if await db.scalar(select(User.id).limit(1)) is not None:
+            return False
+    try:
+        await _seed_data()
+    except IntegrityError:  # another instance seeded concurrently
+        logger.warning("Auto-seed skipped: data inserted concurrently")
+        return False
+    return True
+
+
+async def seed(reset: bool = False) -> None:
+    if reset:
+        from app import models  # noqa: F401
+
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+    await init_db()
+    counts = await _seed_data()
     await engine.dispose()
-    print(f"Seed complete: {len(stores)} stores, {len(riders)} riders, orders={counts}")
+    print(f"Seed complete: orders={counts}")
 
 
 if __name__ == "__main__":
