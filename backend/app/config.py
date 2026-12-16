@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     MAX_ACTIVE_ORDERS_PER_RIDER: int = 2
     AUTO_CANCEL_SECONDS: int = 120
     SIMULATION_TICK_SECONDS: float = 1.0
+    RIDER_STEP_DEG: float = 0.0006
+    SIMULATION_ENABLED: bool = True
 
     @field_validator("DATABASE_URL")
     @classmethod
