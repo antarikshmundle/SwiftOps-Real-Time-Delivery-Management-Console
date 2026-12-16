@@ -61,6 +61,12 @@ class StoreOut(ORMModel):
     lng: float
 
 
+class StoreWithSurge(StoreOut):
+    surge_multiplier: float = 1.0  # 1.0 | 1.25 | 1.5
+    active_orders: int = 0  # uncompleted orders at this store (demand)
+    nearby_free_slots: int = 0  # free slots of online riders within SURGE_RADIUS_KM (supply)
+
+
 # ---------- Riders ----------
 class RiderBrief(ORMModel):
     id: int
@@ -85,6 +91,10 @@ class OrderCreate(BaseModel):
     amount: Amount
 
 
+class ReassignRequest(BaseModel):
+    rider_id: int | None = Field(default=None, gt=0)  # omit -> nearest eligible rider
+
+
 class OrderOut(ORMModel):
     id: int
     store_id: int
@@ -95,6 +105,7 @@ class OrderOut(ORMModel):
     amount: MoneyOut
     status: OrderStatus
     is_priority: bool = False
+    eta_seconds: int | None = None  # live, active orders only (Order.eta_seconds)
     created_at: UtcDatetime
     accepted_at: UtcDatetime | None
     picked_up_at: UtcDatetime | None

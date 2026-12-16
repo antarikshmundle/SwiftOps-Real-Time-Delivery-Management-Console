@@ -33,9 +33,17 @@ export function riderIcon(name: string, load: number, selected: boolean, online:
   );
 }
 
-export function storeIcon(): L.DivIcon {
-  return cached("store", () =>
-    L.divIcon({ className: "store-marker", iconSize: [30, 30], iconAnchor: [15, 15], html: `<div class="store-pin">${STORE_SVG}</div>` }),
+export function storeIcon(surge = 1): L.DivIcon {
+  const level = surge >= 1.5 ? "high" : surge > 1 ? "mid" : "none";
+  return cached(`store|${level}|${surge}`, () =>
+    L.divIcon({
+      className: "store-marker",
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
+      html: `<div class="store-pin surge-${level}">${STORE_SVG}${
+        level === "none" ? "" : `<span class="surge-badge">${surge}x SURGE</span>`
+      }</div>`,
+    }),
   );
 }
 

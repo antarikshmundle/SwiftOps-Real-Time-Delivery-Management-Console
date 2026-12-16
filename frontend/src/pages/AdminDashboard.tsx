@@ -139,6 +139,7 @@ export default function AdminDashboard() {
     (u: StateUpdate) => {
       applyRiders(u.riders); // riders first so order events can name the rider
       applyOrders(u.orders);
+      if (u.stores) setStores(u.stores);
     },
     [applyOrders, applyRiders],
   );
@@ -149,13 +150,15 @@ export default function AdminDashboard() {
   const connected = useLiveSocket(token, onUpdate, hydrate);
 
   const orderAction = useCallback(
-    async (id: number, action: "accept" | "cancel" | "priority") => {
+    async (id: number, action: "accept" | "cancel" | "priority" | "reassign") => {
       if (!token) return;
       setBusyIds((s) => new Set(s).add(id));
       try {
         const o = await api<OrderDetail>(`/api/orders/${id}/${action}`, { method: "POST", token });
-        applyOrders([o]);
-        if (action === "priority")
+        applyOrders([o]); // rider loads follow via the server's state_update broadcast
+        if (action === "reassign") {
+          showToast(`Order #${id} reassigned to ${o.rider?.name ?? "rider"}`, "success");
+        } else if (action === "priority")
           showToast(o.is_priority ? `★ Order #${id} is now PRIORITY — dispatched first` : `Order #${id} priority removed`, "info");
         else if (action === "cancel") showToast(`Order #${id} cancelled`, "info");
         else if (o.status === "rider_assigned") showToast(`Order #${id} assigned to ${o.rider?.name ?? "rider"}`, "success");
@@ -175,6 +178,7 @@ export default function AdminDashboard() {
   const onAccept = useCallback((id: number) => void orderAction(id, "accept"), [orderAction]);
   const onCancel = useCallback((id: number) => void orderAction(id, "cancel"), [orderAction]);
   const onTogglePriority = useCallback((id: number) => void orderAction(id, "priority"), [orderAction]);
+  const onReassign = useCallback((id: number) => void orderAction(id, "reassign"), [orderAction]);
 
   // Keyboard shortcuts: N = new order, A = analytics, Esc = close drawers/modals.
   useEffect(() => {
@@ -251,8 +255,12 @@ export default function AdminDashboard() {
       freeSlots: online.reduce((n, r) => n + Math.max(0, MAX_ACTIVE_ORDERS - r.active_orders_count), 0),
       waiting: orderList.filter((o) => o.status === "accepted").length,
       inFlight: orderList.filter(isActive).length,
+      utilization: online.length
+        ? Math.round((online.reduce((n, r) => n + r.active_orders_count, 0) / (online.length * MAX_ACTIVE_ORDERS)) * 100)
+        : 0,
+      peakSurge: stores.reduce((m, s) => Math.max(m, s.surge_multiplier ?? 1), 1),
     };
-  }, [riderList, orderList]);
+  }, [riderList, orderList, stores]);
 
   const analyticsKey = useMemo(() => orderList.map((o) => o.status[0]).join("") + orderList.length, [orderList]);
   const selectedRider = selectedRiderId != null ? riders[selectedRiderId] : undefined;
@@ -330,15 +338,27 @@ export default function AdminDashboard() {
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section className="order-2 flex min-h-0 flex-1 flex-col border-slate-800 lg:order-1 lg:w-[420px] lg:flex-none lg:border-r">
-          <div className="grid grid-cols-4 gap-px border-b border-slate-800 bg-slate-800 text-center">
-            {[
-              ["Riders online", stats.online],
-              ["Free slots", stats.freeSlots],
-              ["In flight", stats.inFlight],
-              ["Waiting", stats.waiting],
-            ].map(([label, value]) => (
-              <div key={label} className="bg-slate-950 px-2 py-2">
-                <div className={cx("font-mono text-base font-semibold", label === "Waiting" && Number(value) > 0 ? "text-amber-300" : "text-white")}>{value}</div>
+          <div className="grid grid-cols-3 gap-px border-b border-slate-800 bg-slate-800 text-center">
+            {(
+              [
+                ["Riders online", String(stats.online), "text-white"],
+                ["Free slots", String(stats.freeSlots), "text-white"],
+                ["In flight", String(stats.inFlight), "text-white"],
+                ["Waiting", String(stats.waiting), stats.waiting > 0 ? "text-amber-300" : "text-white"],
+                [
+                  "Fleet util.",
+                  `${stats.utilization}%`,
+                  stats.utilization >= 85 ? "text-red-300" : stats.utilization >= 60 ? "text-amber-300" : "text-emerald-300",
+                ],
+                [
+                  "Peak surge",
+                  `${stats.peakSurge.toFixed(stats.peakSurge % 1 ? 2 : 1)}x`,
+                  stats.peakSurge >= 1.5 ? "text-red-300" : stats.peakSurge > 1 ? "text-amber-300" : "text-white",
+                ],
+              ] as const
+            ).map(([label, value, tone]) => (
+              <div key={label} className="bg-slate-950 px-2 py-1.5">
+                <div className={cx("font-mono text-base font-semibold", tone)}>{value}</div>
                 <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
               </div>
             ))}
@@ -352,6 +372,7 @@ export default function AdminDashboard() {
             onAccept={onAccept}
             onCancel={onCancel}
             onTogglePriority={onTogglePriority}
+            onReassign={onReassign}
             onSelectRider={setSelectedRiderId}
           />
           <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800 px-3 py-1.5">

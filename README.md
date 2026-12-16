@@ -91,8 +91,9 @@ If every rider is full, the order stays `accepted` and the loop retries it every
 
 **4. 1-second simulation tick** (`simulation.py`). Each tick, in one transaction:
 1. **Auto-cancel:** `placed` orders older than **120 s** become `cancelled`.
-2. **Retry assignment:** waiting `accepted` orders are assigned, oldest first.
-3. **Movement:** each busy rider moves **0.0006°/s (about 65 m/s)** toward the target of their oldest active order: the store if `rider_assigned`, the customer if `picked_up`.
+2. **Retry assignment:** waiting `accepted` orders are assigned, **priority orders first**, then oldest first.
+3. **Movement:** each busy rider moves **0.0006°/s (about 65 m/s)** toward their next stop. A store is the stop for a `rider_assigned` order, a customer for a `picked_up` one.
+   - **Smart batching:** for a rider with 2 active orders, the next stop is chosen **priority first**, then by the **nearest waypoint** (Haversine). Ties go to the earliest accepted. So a rider may pick up a second order before dropping off the first.
    - When the rider is within one step, the position snaps to the target.
    - Arriving at the store sets `picked_up` and `picked_up_at`.
    - Arriving at the customer sets `delivered` and `delivered_at`, and lowers `active_orders_count` by 1 (never below 0).
@@ -102,7 +103,20 @@ If every rider is full, the order stays `accepted` and the loop retries it every
 - Admins join room `admin` and receive every change.
 - Riders join `rider:<id>` and receive **only their own orders and position**.
 
-Payload: `{ ts, orders: OrderDetail[] (changed only), riders: RiderBrief[] }`. Clients load everything over REST on each (re)connect, then apply pushes. There is no polling.
+Payload: `{ ts, orders: OrderDetail[] (changed only), riders: RiderBrief[], stores (admin only, with surge) }`. Clients load everything over REST on each (re)connect, then apply pushes. There is no polling.
+
+**6. Dispatch intelligence** (Phase 7):
+- **Live ETA:** `OrderOut.eta_seconds` is computed every tick. For `rider_assigned` it is rider → store → customer; for `picked_up` it is rider → customer. The distance is divided by `RIDER_STEP_DEG` per tick. Other statuses get `null`.
+- **Dynamic surge** (`services/surge.py`): each store gets a `surge_multiplier`. Demand is the store's uncompleted orders (`placed` through `picked_up`). Supply is the free slots of online riders within `SURGE_RADIUS_KM` (default 3 km).
+
+  | Demand ÷ supply | `surge_multiplier` |
+  |---|---|
+  | ≤ 1, or no demand | `1.0` |
+  | ≤ 2 | `1.25` |
+  | > 2, or no free slots | `1.5` |
+
+  Stores are re-broadcast in the admin `state_update` payload.
+- **Force-reassign:** allowed only for `rider_assigned` orders. The target must be online, not the current rider, and below the 2-order cap. With no target given, the server picks the nearest such rider to the store. Both riders' counts change inside the dispatch lock. The previous rider's room is notified so the order disappears from their portal.
 
 ### API
 
@@ -111,7 +125,7 @@ Payload: `{ ts, orders: OrderDetail[] (changed only), riders: RiderBrief[] }`. C
 | `GET` | `/health` | public | Liveness check, including a database ping |
 | `POST` | `/api/auth/login` | public | `{email, password}` returns a JWT and `{id, name, email, role}` |
 | `GET` | `/api/auth/me` | any | The current user |
-| `GET` | `/api/stores` | any | All stores |
+| `GET` | `/api/stores` | any | All stores, with `surge_multiplier`, `active_orders` and `nearby_free_slots` |
 | `GET` | `/api/riders` | admin | Riders with user info and active orders |
 | `GET` | `/api/riders/me/orders` | rider | `{rider, active[], past[]}` |
 | `PATCH` | `/api/riders/{id}/availability` | admin | `{is_online}`. Going offline returns 400 while the rider has active orders. |
@@ -120,7 +134,10 @@ Payload: `{ ts, orders: OrderDetail[] (changed only), riders: RiderBrief[] }`. C
 | `POST` | `/api/orders/simulate-rush` | admin | Place 5 random `placed` orders across the stores |
 | `POST` | `/api/orders/{id}/accept` | admin | `placed` → `accepted`, then auto-assign |
 | `POST` | `/api/orders/{id}/cancel` | admin | Only from `placed` or `accepted`; otherwise 400 |
+| `POST` | `/api/orders/{id}/priority` | admin | Toggle `is_priority` on active orders (`placed` through `picked_up`); otherwise 400 |
+| `POST` | `/api/orders/{id}/reassign` | admin | Optional body `{rider_id}`. Only for `rider_assigned` orders. Without a `rider_id`, the nearest other online rider with a free slot is chosen. Returns 400 if the target is offline, at capacity, or the same rider. |
 | `GET` | `/api/analytics` | admin | Average delivery time, cancellation %, status counts, orders per rider |
+| `GET` | `/api/analytics/export` | admin | CSV download of every order, with store, rider, priority and delivery time |
 
 Interactive docs are at `http://localhost:8000/docs`. Use **Authorize** and paste the `access_token`.
 
@@ -204,7 +221,7 @@ The 10 seeded `placed` orders start with fresh timestamps. They are auto-cancell
 ## Tests and CI
 
 ```bash
-cd backend && pytest -q                   # 32 tests on a throwaway SQLite DB; the simulation loop is off
+cd backend && pytest -q                   # 37 tests on a throwaway SQLite DB; the simulation loop is off
 cd frontend && npm ci && npm run build    # strict TypeScript type-check plus production bundle
 ```
 
@@ -218,6 +235,10 @@ The tests cover:
 - step-by-step rider movement through pickup and delivery
 - analytics
 - `seed_if_empty`
+- priority queueing and CSV export
+- smart waypoint sequencing and live ETA
+- surge thresholds
+- force-reassign, including rejection when the target is at capacity or offline
 
 `.github/workflows/ci.yml` runs on every push and pull request to `main`:
 

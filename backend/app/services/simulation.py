@@ -1,5 +1,6 @@
 """1 Hz background loop: auto-cancel, assignment retry, rider movement, delivery completion."""
 import asyncio
+from collections import defaultdict
 import logging
 import math
 from datetime import timedelta
@@ -11,7 +12,7 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models import ACTIVE_ORDER_STATUSES, Order, utcnow
 from app.realtime import broadcast_state
-from app.services.dispatch import auto_assign_order, dispatch_lock, transition
+from app.services.dispatch import auto_assign_order, dispatch_lock, pick_next_task, transition
 from app.services.queries import lock_rows, order_load_options
 
 logger = logging.getLogger("swiftops.simulation")
@@ -67,23 +68,24 @@ async def move_riders(db: AsyncSession) -> tuple[set[int], bool]:
         )
     ).all()
 
-    current_job: dict[int, Order] = {}
+    tasks: dict[int, list[Order]] = defaultdict(list)
     for order in active:
-        current_job.setdefault(order.rider_id, order)
+        tasks[order.rider_id].append(order)
 
     changed: set[int] = set()
     moved = False
-    for order in current_job.values():
-        rider = order.rider
-        if order.status == "rider_assigned":
-            tlat, tlng = order.store.lat, order.store.lng
-        else:
-            tlat, tlng = order.customer_lat, order.customer_lng
+    for rider_orders in tasks.values():
+        rider = rider_orders[0].rider
+        # Batched riders: priority first, then nearest next stop (pickup or dropoff).
+        order = pick_next_task(rider, rider_orders)
+        tlat, tlng = order.waypoint
 
         lat, lng, arrived = step_toward(rider.current_lat, rider.current_lng, tlat, tlng, settings.RIDER_STEP_DEG)
         if (lat, lng) != (rider.current_lat, rider.current_lng):
             rider.current_lat, rider.current_lng = lat, lng
             moved = True
+            # Rider moved -> every active order they carry has a new ETA: re-broadcast them.
+            changed.update(o.id for o in rider_orders)
 
         if arrived:
             if order.status == "rider_assigned":
@@ -98,7 +100,9 @@ async def move_riders(db: AsyncSession) -> tuple[set[int], bool]:
 
 
 async def tick(db: AsyncSession) -> tuple[set[int], bool]:
-    """One simulation step inside the caller's transaction. Returns (changed order ids, riders moved)."""
+    """One simulation step inside the caller's transaction.
+
+    Returns (order ids to broadcast: status changes + active orders of moved riders, riders moved)."""
     changed = await auto_cancel_stale(db)
     changed |= await retry_assignments(db)
     moved_changed, moved = await move_riders(db)

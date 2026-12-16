@@ -1,6 +1,8 @@
+import math
 from datetime import datetime, timezone
 from decimal import Decimal
 
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -15,15 +17,34 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.config import settings
 from app.database import Base
 
 USER_ROLES = ("admin", "rider")
 ORDER_STATUSES = ("placed", "accepted", "rider_assigned", "picked_up", "delivered", "cancelled")
 ACTIVE_ORDER_STATUSES = ("rider_assigned", "picked_up")
 
+LatLng = tuple[float, float]
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _ticks(a: LatLng, b: LatLng) -> int:
+    """Simulation ticks to cover a->b (the simulation steps RIDER_STEP_DEG per tick in lat/lng space)."""
+    return math.ceil(math.hypot(b[0] - a[0], b[1] - a[1]) / settings.RIDER_STEP_DEG)
+
+
+def estimate_eta_seconds(status: str, rider: LatLng, store: LatLng, customer: LatLng) -> int | None:
+    """Direct-route ETA to the customer: rider->store->customer when awaiting pickup, rider->customer after."""
+    if status == "rider_assigned":
+        steps = _ticks(rider, store) + _ticks(store, customer)
+    elif status == "picked_up":
+        steps = _ticks(rider, customer)
+    else:
+        return None
+    return int(round(steps * settings.SIMULATION_TICK_SECONDS))
 
 
 def _in(col: str, values: tuple[str, ...]) -> str:
@@ -125,3 +146,25 @@ class Order(Base):
 
     store: Mapped[Store] = relationship(back_populates="orders")
     rider: Mapped[Rider | None] = relationship(back_populates="orders")
+
+    @property
+    def waypoint(self) -> LatLng:
+        """Next physical stop: the store until picked up, then the customer. Requires `store` loaded."""
+        if self.status == "rider_assigned":
+            return (self.store.lat, self.store.lng)
+        return (self.customer_lat, self.customer_lng)
+
+    @property
+    def eta_seconds(self) -> int | None:
+        """Live ETA for active orders. Never triggers a lazy load: None unless rider + store are loaded."""
+        if self.status not in ACTIVE_ORDER_STATUSES:
+            return None
+        unloaded = sa_inspect(self).unloaded
+        if "rider" in unloaded or "store" in unloaded or self.rider is None:
+            return None
+        return estimate_eta_seconds(
+            self.status,
+            (self.rider.current_lat, self.rider.current_lng),
+            (self.store.lat, self.store.lng),
+            (self.customer_lat, self.customer_lng),
+        )

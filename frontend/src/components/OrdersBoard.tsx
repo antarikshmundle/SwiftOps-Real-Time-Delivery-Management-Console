@@ -1,4 +1,4 @@
-import { Ban, Check, Clock, Flame, MapPin, Search, Star, Truck, X } from "lucide-react";
+import { Ban, Check, Clock, Flame, MapPin, Search, Shuffle, Star, Timer, Truck, X } from "lucide-react";
 import { memo, useDeferredValue, useMemo, useState } from "react";
 import { AUTO_CANCEL_SECONDS, type OrderDetail, type OrderStatus, type Rider, type Store } from "../lib/types";
 import { byDispatchOrder, cx, fmtClock, fmtDuration, fmtMoney, timeAgo, toMs } from "../lib/utils";
@@ -36,6 +36,7 @@ interface Props {
   onAccept: (id: number) => void;
   onCancel: (id: number) => void;
   onTogglePriority: (id: number) => void;
+  onReassign: (id: number) => void;
   onSelectRider: (id: number) => void;
 }
 
@@ -48,6 +49,7 @@ export default function OrdersBoard({
   onAccept,
   onCancel,
   onTogglePriority,
+  onReassign,
   onSelectRider,
 }: Props) {
   const [tab, setTab] = useState<OrderStatus>("placed");
@@ -147,6 +149,7 @@ export default function OrdersBoard({
             onAccept={onAccept}
             onCancel={onCancel}
             onTogglePriority={onTogglePriority}
+            onReassign={onReassign}
             onSelectRider={onSelectRider}
           />
         ))}
@@ -168,6 +171,7 @@ const OrderCard = memo(function OrderCard({
   onAccept,
   onCancel,
   onTogglePriority,
+  onReassign,
   onSelectRider,
 }: {
   order: OrderDetail;
@@ -177,6 +181,7 @@ const OrderCard = memo(function OrderCard({
   onAccept: (id: number) => void;
   onCancel: (id: number) => void;
   onTogglePriority: (id: number) => void;
+  onReassign: (id: number) => void;
   onSelectRider: (id: number) => void;
 }) {
   const canCancel = o.status === "placed" || o.status === "accepted";
@@ -272,13 +277,37 @@ const OrderCard = memo(function OrderCard({
             <Truck className="h-3.5 w-3.5" />
             {riderName ?? `Rider ${o.rider_id}`}
           </button>
-          <span className="text-slate-500">
+          <span className="flex items-center gap-2 text-slate-500">
             {o.status === "delivered"
               ? `in ${fmtDuration((toMs(o.delivered_at) - toMs(o.created_at)) / 1000)}`
               : o.status === "picked_up"
                 ? "→ customer"
                 : "→ store"}
+            {o.eta_seconds != null && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 ring-1 ring-inset ring-emerald-500/30"
+                title="Live ETA to customer (server-computed each tick)"
+              >
+                <Timer className="h-3 w-3" />
+                ETA ~{fmtDuration(o.eta_seconds)}
+              </span>
+            )}
           </span>
+        </div>
+      )}
+
+      {o.status === "rider_assigned" && (
+        <div className="mt-2 flex justify-end">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => onReassign(o.id)}
+            title="Force-reassign to the nearest other online rider with a free slot"
+            className="text-fuchsia-300 ring-1 ring-inset ring-fuchsia-500/30 hover:bg-fuchsia-500/10 hover:text-fuchsia-200"
+          >
+            <Shuffle className="h-3.5 w-3.5" /> Reassign
+          </Button>
         </div>
       )}
 

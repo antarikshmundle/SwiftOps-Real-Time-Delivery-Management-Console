@@ -65,10 +65,11 @@ async def test_priority_toggle_and_queue_ordering(client, admin):
     assert o4_row.rider_id == rider_id and o4_row.status in ("rider_assigned", "picked_up")
     assert o3_row.status == "accepted" and o3_row.rider_id is None
 
-    # Rider task ordering: the priority order is served before the older o2 still at the store.
+    # Rider task ordering: the priority order is served first. Since Phase 7's smart waypoint batching,
+    # the older o2 at the same store (0 m away) may be stacked/picked up en route, but never delivered first.
     await run_ticks()
     assert (await get_order(o4)).status in ("picked_up", "delivered")
-    assert (await get_order(o2)).status == "rider_assigned"
+    assert (await get_order(o2)).status in ("rider_assigned", "picked_up")
 
 
 async def test_csv_export(client, admin):

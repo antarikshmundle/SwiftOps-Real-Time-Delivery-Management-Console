@@ -95,6 +95,81 @@ async def accept_order(db: AsyncSession, order_id: int) -> Order:
     return order
 
 
+def pick_next_task(rider: Rider, orders: list[Order]) -> Order:
+    """Smart waypoint sequencing for a batched rider (Meituan-style stacking).
+
+    Priority orders first; among equal priority, the nearest next stop (store for pickup,
+    customer for dropoff) by Haversine from the rider; ties fall back to FIFO.
+    Greedy nearest-stop also guarantees progress: the distance to the closest stop strictly shrinks.
+    """
+    return min(
+        orders,
+        key=lambda o: (
+            not o.is_priority,
+            haversine_km(rider.current_lat, rider.current_lng, *o.waypoint),
+            o.accepted_at.timestamp() if o.accepted_at else 0.0,
+            o.id,
+        ),
+    )
+
+
+async def reassign_order(db: AsyncSession, order_id: int, rider_id: int | None) -> tuple[Order, int]:
+    """Move a 'rider_assigned' order to another rider. Returns (order, previous rider id). Caller holds dispatch_lock."""
+    order = await db.scalar(
+        lock_rows(select(Order).where(Order.id == order_id), db).options(selectinload(Order.store))
+    )
+    if order is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+    if order.status != "rider_assigned" or order.rider_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Only rider_assigned orders can be reassigned (status is {order.status})",
+        )
+    old_rider_id = order.rider_id
+    cap = settings.MAX_ACTIVE_ORDERS_PER_RIDER
+
+    if rider_id is not None:
+        if rider_id == old_rider_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Order is already assigned to this rider")
+        target = await db.scalar(
+            lock_rows(select(Rider).where(Rider.id == rider_id), db).options(selectinload(Rider.user))
+        )
+        if target is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rider not found")
+        if not target.is_online:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{target.name} is offline")
+        if target.active_orders_count >= cap:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{target.name} is at capacity ({target.active_orders_count}/{cap})",
+            )
+    else:
+        candidates = (
+            await db.scalars(
+                lock_rows(
+                    select(Rider)
+                    .where(Rider.is_online.is_(True), Rider.active_orders_count < cap, Rider.id != old_rider_id)
+                    .order_by(Rider.id),
+                    db,
+                )
+            )
+        ).all()
+        if not candidates:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="No other online rider with a free slot"
+            )
+        store = order.store
+        target = min(candidates, key=lambda r: (haversine_km(r.current_lat, r.current_lng, store.lat, store.lng), r.id))
+
+    old_rider = await db.scalar(lock_rows(select(Rider).where(Rider.id == old_rider_id), db))
+    if old_rider is not None:
+        old_rider.active_orders_count = max(0, old_rider.active_orders_count - 1)
+    target.active_orders_count += 1
+    order.rider_id = target.id
+    await db.flush()
+    return order, old_rider_id
+
+
 PRIORITY_TOGGLE_STATUSES = frozenset({"placed", "accepted", "rider_assigned", "picked_up"})
 
 

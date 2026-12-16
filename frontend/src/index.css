@@ -109,6 +109,32 @@ body {
   box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.35), 0 6px 14px rgba(0, 0, 0, 0.5);
 }
 .store-pin svg { width: 16px; height: 16px; }
+.store-pin { position: relative; }
+.store-pin.surge-mid { background: #d97706; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.45), 0 6px 14px rgba(0, 0, 0, 0.5); }
+.store-pin.surge-high {
+  background: #e11d48;
+  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.5), 0 6px 14px rgba(0, 0, 0, 0.5);
+  animation: surge-pulse 1.6s ease-in-out infinite;
+}
+@keyframes surge-pulse {
+  50% { box-shadow: 0 0 0 7px rgba(244, 63, 94, 0.15), 0 6px 14px rgba(0, 0, 0, 0.5); }
+}
+.surge-badge {
+  position: absolute;
+  top: -20px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font: 800 9.5px/1.4 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  color: #fff;
+  border: 1px solid #020617;
+  pointer-events: none;
+}
+.surge-mid .surge-badge { background: #d97706; }
+.surge-high .surge-badge { background: #e11d48; }
 
 .customer-pin {
   width: 26px;

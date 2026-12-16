@@ -3,6 +3,39 @@ export const RIDER_SPEED_MPS = 65; // 0.0006 deg/s, mirrors backend simulation
 
 export const toMs = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
 
+type Waypointed = {
+  id: number;
+  status: string;
+  is_priority: boolean;
+  accepted_at: string | null;
+  customer_lat: number;
+  customer_lng: number;
+  store: { lat: number; lng: number; name: string };
+  customer_name: string;
+};
+
+/** Next physical stop of an active order: store until picked up, then the customer. */
+export function waypointOf(o: Waypointed): { lat: number; lng: number; label: string; kind: "pickup" | "dropoff" } {
+  return o.status === "rider_assigned"
+    ? { lat: o.store.lat, lng: o.store.lng, label: o.store.name, kind: "pickup" }
+    : { lat: o.customer_lat, lng: o.customer_lng, label: o.customer_name, kind: "dropoff" };
+}
+
+/**
+ * Display mirror of the backend's smart waypoint sequencing (services/dispatch.pick_next_task):
+ * priority first, then nearest next stop from the rider (Haversine), then FIFO. Index 0 = Stop 1.
+ */
+export function sequenceStops<T extends Waypointed>(rider: { current_lat: number; current_lng: number } | null | undefined, orders: T[]): T[] {
+  if (!rider) return [...orders].sort(byDispatchOrder);
+  const dist = (o: T) => {
+    const w = waypointOf(o);
+    return haversineKm(rider.current_lat, rider.current_lng, w.lat, w.lng);
+  };
+  return [...orders].sort(
+    (a, b) => Number(b.is_priority) - Number(a.is_priority) || dist(a) - dist(b) || toMs(a.accepted_at) - toMs(b.accepted_at) || a.id - b.id,
+  );
+}
+
 /** Mirrors the backend dispatch queue: priority first, then oldest accepted, then id. */
 export function byDispatchOrder(
   a: { is_priority: boolean; accepted_at: string | null; id: number },

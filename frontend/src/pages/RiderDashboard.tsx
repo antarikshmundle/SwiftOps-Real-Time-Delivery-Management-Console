@@ -1,4 +1,4 @@
-import { CircleCheck, Clock, LogOut, Navigation, Package, Truck, Zap } from "lucide-react";
+import { CircleCheck, Clock, LogOut, Navigation, Package, Timer, Truck, Zap } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import LiveMap from "../components/LiveMap";
 import { orderTarget } from "../components/RiderDrawer";
@@ -7,7 +7,7 @@ import { useAuth } from "../context/AuthContext";
 import { api, errorMessage } from "../lib/api";
 import { useLiveSocket, useNow, useToast } from "../lib/hooks";
 import { isActive, MAX_ACTIVE_ORDERS, type OrderDetail, type RiderBrief, type RiderOrders, type StateUpdate, type Store } from "../lib/types";
-import { RIDER_SPEED_MPS, byDispatchOrder, cx, fmtDistance, fmtDuration, fmtMoney, haversineKm, timeAgo, toMs } from "../lib/utils";
+import { RIDER_SPEED_MPS, cx, fmtDistance, fmtDuration, fmtMoney, haversineKm, sequenceStops, timeAgo, toMs } from "../lib/utils";
 
 const HISTORY_LIMIT = 50;
 
@@ -33,19 +33,29 @@ export default function RiderDashboard() {
 
   const ordersRef = useRef(orders);
   ordersRef.current = orders;
+  const riderIdRef = useRef<number | null>(null);
+  riderIdRef.current = rider?.id ?? null;
 
   const onUpdate = useCallback(
     (u: StateUpdate) => {
       setRider((prev) => u.riders.find((r) => r.id === prev?.id) ?? prev);
       if (!u.orders.length) return;
+      const me = riderIdRef.current;
       for (const o of u.orders) {
         const before = ordersRef.current[o.id];
+        if (before && me != null && o.rider_id !== me) {
+          showToast(`Order #${o.id} was reassigned by ops`, "info");
+          continue;
+        }
         if (!before && o.status === "rider_assigned") showToast(`New order #${o.id} assigned · pick up at ${o.store.name}`, "success");
         else if (before?.status === "picked_up" && o.status === "delivered") showToast(`Order #${o.id} delivered`, "success");
       }
       setOrders((prev) => {
         const next = { ...prev };
-        for (const o of u.orders) next[o.id] = o;
+        for (const o of u.orders) {
+          if (me != null && o.rider_id !== me) delete next[o.id]; // reassigned away
+          else next[o.id] = o;
+        }
         return next;
       });
     },
@@ -59,8 +69,8 @@ export default function RiderDashboard() {
 
   const all = useMemo(() => Object.values(orders), [orders]);
   const active = useMemo(
-    () => all.filter(isActive).sort(byDispatchOrder),
-    [all],
+    () => sequenceStops(rider, all.filter(isActive)),
+    [all, rider],
   );
   const past = useMemo(
     () =>
@@ -182,9 +192,17 @@ export default function RiderDashboard() {
                           </span>
                         )}
                       </span>
-                      <StatusBadge status={o.status} />
+                      <span className="flex items-center gap-1.5">
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-300">Stop {i + 1}</span>
+                        <StatusBadge status={o.status} />
+                      </span>
                     </div>
                     <div className="mt-2 space-y-1 text-xs text-slate-400">
+                      {o.eta_seconds != null && (
+                        <p className="flex items-center gap-1.5 text-emerald-300">
+                          <Timer className="h-3.5 w-3.5" /> ETA ~{fmtDuration(o.eta_seconds)} to customer
+                        </p>
+                      )}
                       <p className="flex items-center gap-1.5">
                         <Truck className="h-3.5 w-3.5" /> Pickup: <span className="text-slate-200">{o.store.name}</span>
                       </p>

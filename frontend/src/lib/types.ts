@@ -20,6 +20,10 @@ export interface Store {
   address: string;
   lat: number;
   lng: number;
+  /** Present on /api/stores and admin state_update (server-computed zone surge). */
+  surge_multiplier?: number;
+  active_orders?: number;
+  nearby_free_slots?: number;
 }
 
 export interface RiderBrief {
@@ -46,6 +50,8 @@ export interface Order {
   amount: number;
   status: OrderStatus;
   is_priority: boolean;
+  /** Server-computed live ETA (seconds) for rider_assigned / picked_up; null otherwise. */
+  eta_seconds: number | null;
   created_at: string;
   accepted_at: string | null;
   picked_up_at: string | null;
@@ -72,6 +78,8 @@ export interface StateUpdate {
   ts: string;
   orders: OrderDetail[];
   riders: RiderBrief[];
+  /** Admin room only: stores with live surge. */
+  stores?: Store[];
 }
 
 export interface RiderStats {

@@ -215,10 +215,20 @@ export default function LiveMap({
         })}
 
         {stores.map((s) => (
-          <Marker key={`store-${s.id}`} position={[s.lat, s.lng]} icon={storeIcon()} zIndexOffset={-100}>
+          <Marker key={`store-${s.id}`} position={[s.lat, s.lng]} icon={storeIcon(s.surge_multiplier ?? 1)} zIndexOffset={-100}>
             <Tooltip direction="top" offset={[0, -14]}>
               <div className="font-semibold">{s.name}</div>
               <div className="text-[11px] opacity-70">{s.address}</div>
+              {s.surge_multiplier !== undefined && (
+                <div className="mt-1 text-[11px]">
+                  <span className={(s.surge_multiplier ?? 1) > 1 ? "font-semibold text-amber-300" : "text-emerald-300"}>
+                    {s.surge_multiplier}x {(s.surge_multiplier ?? 1) > 1 ? "surge" : "normal"}
+                  </span>
+                  <span className="opacity-70">
+                    {" "}· {s.active_orders ?? 0} open orders / {s.nearby_free_slots ?? 0} free slots nearby
+                  </span>
+                </div>
+              )}
             </Tooltip>
           </Marker>
         ))}

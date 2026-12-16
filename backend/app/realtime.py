@@ -17,6 +17,7 @@ from app.database import SessionLocal
 from app.models import Order, Rider, User, utcnow
 from app.schemas import OrderDetail, RiderBrief
 from app.services.queries import order_load_options
+from app.services.surge import stores_with_surge
 
 logger = logging.getLogger("swiftops.realtime")
 
@@ -50,7 +51,9 @@ async def connect(sid, environ, auth=None):
 async def broadcast_state(
     order_ids: Iterable[int] = (), riders_moved: bool = False, rider_ids: Iterable[int] = ()
 ) -> None:
-    """`rider_ids`: rider rooms to notify even without order changes (e.g. availability toggles)."""
+    """`rider_ids`: rider rooms to notify even without own-order changes (availability toggle, or the
+    previous rider of a reassigned order — they receive the changed orders so their portal can drop them).
+    Admins additionally receive live per-store surge (`stores`)."""
     ids = set(order_ids)
     extra_riders = set(rider_ids)
     if not ids and not riders_moved and not extra_riders:
@@ -63,6 +66,7 @@ async def broadcast_state(
                 else []
             )
             riders = (await db.scalars(select(Rider).options(selectinload(Rider.user)).order_by(Rider.id))).all()
+            stores = await stores_with_surge(db)
 
         ts = utcnow().isoformat()
         order_payload = [OrderDetail.model_validate(o).model_dump(mode="json") for o in orders]
@@ -70,7 +74,12 @@ async def broadcast_state(
 
         await sio.emit(
             "state_update",
-            {"ts": ts, "orders": order_payload, "riders": list(rider_payload.values())},
+            {
+                "ts": ts,
+                "orders": order_payload,
+                "riders": list(rider_payload.values()),
+                "stores": [s.model_dump(mode="json") for s in stores],
+            },
             room="admin",
         )
 
@@ -82,11 +91,15 @@ async def broadcast_state(
         if riders_moved:
             targets |= {rid for rid, r in rider_payload.items() if r["active_orders_count"] > 0}
         for rid in targets:
-            if rid in rider_payload:
-                await sio.emit(
-                    "state_update",
-                    {"ts": ts, "orders": per_rider.get(rid, []), "riders": [rider_payload[rid]]},
-                    room=f"rider:{rid}",
-                )
+            if rid not in rider_payload:
+                continue
+            own = per_rider.get(rid, [])
+            if rid in extra_riders:
+                own = own + [o for o in order_payload if o["rider_id"] != rid]
+            await sio.emit(
+                "state_update",
+                {"ts": ts, "orders": own, "riders": [rider_payload[rid]]},
+                room=f"rider:{rid}",
+            )
     except Exception:
         logger.exception("Failed to broadcast state_update")

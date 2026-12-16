@@ -1,7 +1,7 @@
-import { Mail, Navigation, Package, X } from "lucide-react";
+import { Layers, Mail, Navigation, Package, Timer, X } from "lucide-react";
 import type { OrderDetail, Rider } from "../lib/types";
 import { MAX_ACTIVE_ORDERS } from "../lib/types";
-import { RIDER_SPEED_MPS, cx, fmtDistance, fmtDuration, fmtMoney, haversineKm } from "../lib/utils";
+import { RIDER_SPEED_MPS, cx, fmtDistance, fmtDuration, fmtMoney, haversineKm, sequenceStops, waypointOf } from "../lib/utils";
 import { LoadBadge, StatusBadge } from "./ui";
 
 export function orderTarget(o: OrderDetail): { label: string; lat: number; lng: number } {
@@ -105,33 +105,53 @@ export default function RiderDrawer({
       <div className="px-4 pb-4">
         <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
           <Package className="h-3.5 w-3.5" /> Active orders
+          {activeOrders.length >= 2 && (
+            <span
+              className="ml-auto inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-bold text-violet-200 ring-1 ring-inset ring-violet-500/40"
+              title="Smart batching: priority first, then nearest waypoint"
+            >
+              <Layers className="h-3 w-3" /> BATCHED ({activeOrders.length})
+            </span>
+          )}
         </h3>
         {activeOrders.length === 0 ? (
           <p className="rounded-lg border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">No active orders</p>
         ) : (
           <ul className="space-y-2">
-            {activeOrders.map((o, i) => {
-              const t = orderTarget(o);
+            {sequenceStops(rider, activeOrders).map((o, i) => {
+              const t = waypointOf(o);
               const km = haversineKm(rider.current_lat, rider.current_lng, t.lat, t.lng);
               return (
-                <li key={o.id} className="rounded-lg border border-slate-800 bg-slate-950/40 p-3">
+                <li key={o.id} className={cx("rounded-lg border bg-slate-950/40 p-3", i === 0 ? "border-indigo-500/40" : "border-slate-800")}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-medium">
+                      <span
+                        className={cx(
+                          "mr-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase",
+                          i === 0 ? "bg-indigo-500/20 text-indigo-200" : "bg-slate-800 text-slate-400",
+                        )}
+                      >
+                        Stop {i + 1}
+                      </span>
                       <span className="font-mono text-xs text-slate-500">#{o.id}</span> {o.customer_name}
                     </span>
                     <StatusBadge status={o.status} />
                   </div>
                   <p className="mt-1 text-xs text-slate-400">
                     {o.store.name} · {fmtMoney(o.amount)}
+                    {o.eta_seconds != null && (
+                      <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 font-mono text-[10px] font-semibold text-emerald-300">
+                        <Timer className="h-3 w-3" /> ETA ~{fmtDuration(o.eta_seconds)}
+                      </span>
+                    )}
                   </p>
                   <p className={cx("mt-2 flex items-center gap-1 text-xs", i === 0 ? "text-indigo-300" : "text-slate-500")}>
                     <Navigation className="h-3 w-3" />
-                    {i === 0 ? "Now heading to" : "Queued:"} {t.label}
-                    {i === 0 && (
-                      <span className="ml-auto text-slate-400">
-                        {fmtDistance(km)} · ~{fmtDuration((km * 1000) / RIDER_SPEED_MPS)}
-                      </span>
-                    )}
+                    {i === 0 ? "Now heading to" : "Then:"} {t.kind === "pickup" ? "pickup @" : "drop-off @"} {t.label}
+                    <span className="ml-auto text-slate-400">
+                      {fmtDistance(km)}
+                      {i === 0 && ` · ~${fmtDuration((km * 1000) / RIDER_SPEED_MPS)}`}
+                    </span>
                   </p>
                 </li>
               );

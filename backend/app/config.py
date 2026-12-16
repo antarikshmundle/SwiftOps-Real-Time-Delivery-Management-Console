@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     AUTO_CANCEL_SECONDS: int = 120
     SIMULATION_TICK_SECONDS: float = 1.0
     RIDER_STEP_DEG: float = 0.0006
+    SURGE_RADIUS_KM: float = 3.0  # free rider slots within this radius count as a store's supply
     SIMULATION_ENABLED: bool = True
     AUTO_SEED_ON_EMPTY: bool = True  # seed demo data on startup when the users table is empty
 

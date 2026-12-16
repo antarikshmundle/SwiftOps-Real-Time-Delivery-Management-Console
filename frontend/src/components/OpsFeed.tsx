@@ -14,6 +14,7 @@ const KIND_STYLE: Record<OpsEventKind, { dot: string; label: string }> = {
   online: { dot: "bg-emerald-400", label: "ONLINE" },
   offline: { dot: "bg-slate-400", label: "OFFLINE" },
   priority: { dot: "bg-yellow-400", label: "PRIO" },
+  reassigned: { dot: "bg-fuchsia-400", label: "REASSIGN" },
 };
 
 const timeFmt = new Intl.DateTimeFormat("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
@@ -77,7 +78,7 @@ export default function OpsFeed({ events, onSelectRider, onClear }: Props) {
                   >
                     <span className="mt-0.5 font-mono text-[10px] text-slate-500">{timeFmt.format(e.ts)}</span>
                     <span className={cx("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", s.dot)} />
-                    <span className="w-12 shrink-0 font-mono text-[10px] font-semibold text-slate-500">{s.label}</span>
+                    <span className="w-14 shrink-0 font-mono text-[10px] font-semibold text-slate-500">{s.label}</span>
                     <span className="flex-1 text-slate-300">{e.text}</span>
                   </button>
                 </li>

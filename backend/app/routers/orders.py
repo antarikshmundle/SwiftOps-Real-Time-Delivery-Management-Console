@@ -10,8 +10,8 @@ from app.database import get_db
 from app.models import Order, Store
 from app.realtime import broadcast_state
 from app.seed import CUSTOMERS
-from app.schemas import OrderCreate, OrderDetail, OrderStatus
-from app.services.dispatch import accept_order, cancel_order, dispatch_lock, toggle_priority
+from app.schemas import OrderCreate, OrderDetail, OrderStatus, ReassignRequest
+from app.services.dispatch import accept_order, cancel_order, dispatch_lock, reassign_order, toggle_priority
 from app.services.queries import order_load_options
 
 router = APIRouter(prefix="/api/orders", tags=["orders"], dependencies=[Depends(require_admin)])
@@ -108,6 +108,18 @@ async def priority(order_id: int, db: AsyncSession = Depends(get_db)):
         await db.commit()
     detail = await _load_detail(db, order_id)
     await broadcast_state([order_id])
+    return detail
+
+
+@router.post("/{order_id}/reassign", response_model=OrderDetail)
+async def reassign(order_id: int, body: ReassignRequest | None = None, db: AsyncSession = Depends(get_db)):
+    """Ops force-reassign a rider_assigned order to `rider_id`, or to the nearest eligible rider if omitted."""
+    async with dispatch_lock:
+        _, old_rider_id = await reassign_order(db, order_id, body.rider_id if body else None)
+        await db.commit()
+    detail = await _load_detail(db, order_id)
+    # Old rider's room must learn the order left them; new rider gets it via the order's rider_id.
+    await broadcast_state([order_id], riders_moved=True, rider_ids=[old_rider_id])
     return detail
 
 

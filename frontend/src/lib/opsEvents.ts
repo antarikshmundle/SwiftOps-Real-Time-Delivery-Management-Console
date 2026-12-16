@@ -10,6 +10,7 @@ export type OpsEventKind =
   | "auto_cancelled"
   | "cancelled"
   | "priority"
+  | "reassigned"
   | "online"
   | "offline";
 
@@ -42,6 +43,10 @@ export function orderEvent(before: OrderDetail | undefined, o: OrderDetail, ride
       : null;
   }
   if (before.status === o.status) {
+    if (o.status === "rider_assigned" && before.rider_id !== o.rider_id && before.rider_id != null) {
+      const from = before.rider?.name ?? `Rider ${before.rider_id}`;
+      return make("reassigned", `#${o.id} force-reassigned · ${from} → ${rider}`, ref);
+    }
     return before.is_priority !== o.is_priority
       ? make("priority", o.is_priority ? `#${o.id} flagged PRIORITY · jumps the dispatch queue` : `#${o.id} priority removed`, ref)
       : null;
