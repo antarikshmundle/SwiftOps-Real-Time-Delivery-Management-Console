@@ -1,8 +1,16 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, PlainSerializer
+
+
+def _as_utc(dt: datetime) -> datetime:
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
+# All stored timestamps are UTC; SQLite drops tzinfo, so normalise for clients.
+UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
 
 Role = Literal["admin", "rider"]
 OrderStatus = Literal["placed", "accepted", "rider_assigned", "picked_up", "delivered", "cancelled"]
@@ -10,6 +18,7 @@ OrderStatus = Literal["placed", "accepted", "rider_assigned", "picked_up", "deli
 Lat = Annotated[float, Field(ge=-90, le=90)]
 Lng = Annotated[float, Field(ge=-180, le=180)]
 Amount = Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
+MoneyOut = Annotated[Decimal, PlainSerializer(float, return_type=float, when_used="json")]
 Name = Annotated[str, Field(min_length=1, max_length=120)]
 
 
@@ -18,16 +27,6 @@ class ORMModel(BaseModel):
 
 
 # ---------- Auth / Users ----------
-class UserCreate(BaseModel):
-    name: Name
-    email: EmailStr
-    password: str = Field(min_length=6, max_length=72)
-    role: Role = "rider"
-    # Required for riders: starting location
-    lat: Lat | None = None
-    lng: Lng | None = None
-
-
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=72)
@@ -36,21 +35,14 @@ class LoginRequest(BaseModel):
 class UserOut(ORMModel):
     id: int
     name: str
-    email: EmailStr
+    email: str
     role: Role
-    created_at: datetime
 
 
 class Token(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
     user: UserOut
-
-
-class TokenPayload(BaseModel):
-    sub: str
-    role: Role
-    exp: int
 
 
 # ---------- Stores ----------
@@ -70,21 +62,14 @@ class StoreOut(ORMModel):
 
 
 # ---------- Riders ----------
-class RiderOut(ORMModel):
+class RiderBrief(ORMModel):
     id: int
     user_id: int
+    name: str
     current_lat: float
     current_lng: float
     is_online: bool
     active_orders_count: int = Field(ge=0, le=2)
-
-
-class RiderWithUser(RiderOut):
-    user: UserOut
-
-
-class RiderStatusUpdate(BaseModel):
-    is_online: bool
 
 
 # ---------- Orders ----------
@@ -96,10 +81,6 @@ class OrderCreate(BaseModel):
     amount: Amount
 
 
-class OrderStatusUpdate(BaseModel):
-    status: OrderStatus
-
-
 class OrderOut(ORMModel):
     id: int
     store_id: int
@@ -107,19 +88,44 @@ class OrderOut(ORMModel):
     customer_name: str
     customer_lat: float
     customer_lng: float
-    amount: Decimal
+    amount: MoneyOut
     status: OrderStatus
-    created_at: datetime
-    accepted_at: datetime | None
-    picked_up_at: datetime | None
-    delivered_at: datetime | None
+    created_at: UtcDatetime
+    accepted_at: UtcDatetime | None
+    picked_up_at: UtcDatetime | None
+    delivered_at: UtcDatetime | None
+
+
+class OrderDetail(OrderOut):
+    store: StoreOut
+    rider: RiderBrief | None
+
+
+class RiderAdminOut(RiderBrief):
+    email: str
+    active_orders: list[OrderOut]
+
+
+class RiderOrdersOut(BaseModel):
+    rider: RiderBrief
+    active: list[OrderDetail]
+    past: list[OrderDetail]
 
 
 # ---------- Analytics ----------
-class AnalyticsSummary(BaseModel):
+class RiderStats(BaseModel):
+    rider_id: int
+    name: str
+    total: int
+    delivered: int
+    active: int
+
+
+class AnalyticsOut(BaseModel):
     total_orders: int
-    orders_by_status: dict[OrderStatus, int]
-    total_revenue: Decimal
+    status_counts: dict[OrderStatus, int]
     avg_delivery_seconds: float | None
-    riders_online: int
-    riders_busy: int
+    avg_delivery_minutes: float | None
+    cancellation_rate: float
+    delivered_revenue: float
+    orders_per_rider: list[RiderStats]

@@ -46,7 +46,8 @@ CUSTOMERS = [
     "Manish Gupta", "Sakshi Wagh", "Harsh Bawankar", "Divya Mishra", "Omkar Sontakke", "Riya Khandelwal",
 ]
 
-PLAN = {"delivered": 145, "cancelled": 25, "placed": 10, "rider_assigned": 10, "picked_up": 10}
+# 16 active: riders 1-10 each carry 1 picked_up, riders 1-6 also 1 rider_assigned -> 6 at 2/2, 4 at 1/2.
+PLAN = {"delivered": 149, "cancelled": 25, "placed": 10, "rider_assigned": 6, "picked_up": 10}
 
 
 def _amount(rng: random.Random) -> Decimal:
@@ -85,7 +86,7 @@ def build_orders(rng: random.Random, stores: list[Store], riders: list[Rider], n
     for _ in range(PLAN["placed"]):  # fresh, so the 120s auto-cancel doesn't fire immediately
         new("placed", rng.choice(stores), created_at=now - timedelta(seconds=rng.uniform(0, 30)))
 
-    # Exactly one rider_assigned + one picked_up per rider -> every rider at 2/2.
+    # riders[i] gets picked_up for i < 10 and rider_assigned for i < 6 -> 4 free slots after seeding.
     assert PLAN["rider_assigned"] <= len(riders) and PLAN["picked_up"] <= len(riders)
     for i in range(PLAN["picked_up"]):
         created = now - timedelta(seconds=rng.uniform(900, 1500))

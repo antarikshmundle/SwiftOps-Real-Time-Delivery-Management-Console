@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -21,6 +21,10 @@ ORDER_STATUSES = ("placed", "accepted", "rider_assigned", "picked_up", "delivere
 ACTIVE_ORDER_STATUSES = ("rider_assigned", "picked_up")
 
 
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _in(col: str, values: tuple[str, ...]) -> str:
     return f"{col} IN ({', '.join(repr(v) for v in values)})"
 
@@ -35,7 +39,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(10), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
+        DateTime(timezone=True), default=utcnow, server_default=func.now(), nullable=False
     )
 
     rider: Mapped["Rider | None"] = relationship(back_populates="user", uselist=False)
@@ -78,6 +82,15 @@ class Rider(Base):
     user: Mapped[User] = relationship(back_populates="rider")
     orders: Mapped[list["Order"]] = relationship(back_populates="rider")
 
+    # Require `user` to be eager-loaded (async sessions cannot lazy-load).
+    @property
+    def name(self) -> str:
+        return self.user.name
+
+    @property
+    def email(self) -> str:
+        return self.user.email
+
 
 class Order(Base):
     __tablename__ = "orders"
@@ -101,7 +114,7 @@ class Order(Base):
         String(20), default="placed", server_default="placed", index=True, nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
+        DateTime(timezone=True), default=utcnow, server_default=func.now(), index=True, nullable=False
     )
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     picked_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
