@@ -114,8 +114,10 @@ Payload: `{ ts, orders: OrderDetail[] (changed only), riders: RiderBrief[] }`. C
 | `GET` | `/api/stores` | any | All stores |
 | `GET` | `/api/riders` | admin | Riders with user info and active orders |
 | `GET` | `/api/riders/me/orders` | rider | `{rider, active[], past[]}` |
+| `PATCH` | `/api/riders/{id}/availability` | admin | `{is_online}`. Going offline returns 400 while the rider has active orders. |
 | `GET` | `/api/orders?status=` | admin | Orders with store and rider details; optional status filter |
 | `POST` | `/api/orders` | admin | Create an order in `placed` |
+| `POST` | `/api/orders/simulate-rush` | admin | Place 5 random `placed` orders across the stores |
 | `POST` | `/api/orders/{id}/accept` | admin | `placed` → `accepted`, then auto-assign |
 | `POST` | `/api/orders/{id}/cancel` | admin | Only from `placed` or `accepted`; otherwise 400 |
 | `GET` | `/api/analytics` | admin | Average delivery time, cancellation %, status counts, orders per rider |
@@ -202,7 +204,7 @@ The 10 seeded `placed` orders start with fresh timestamps. They are auto-cancell
 ## Tests and CI
 
 ```bash
-cd backend && pytest -q                   # 30 tests on a throwaway SQLite DB; the simulation loop is off
+cd backend && pytest -q                   # 32 tests on a throwaway SQLite DB; the simulation loop is off
 cd frontend && npm ci && npm run build    # strict TypeScript type-check plus production bundle
 ```
 

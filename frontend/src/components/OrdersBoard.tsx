@@ -1,11 +1,14 @@
-import { Ban, Check, Clock, MapPin, Truck } from "lucide-react";
-import { memo, useMemo, useState } from "react";
-import { AUTO_CANCEL_SECONDS, type OrderDetail, type OrderStatus, type Rider } from "../lib/types";
+import { Ban, Check, Clock, Flame, MapPin, Search, Truck, X } from "lucide-react";
+import { memo, useDeferredValue, useMemo, useState } from "react";
+import { AUTO_CANCEL_SECONDS, type OrderDetail, type OrderStatus, type Rider, type Store } from "../lib/types";
 import { cx, fmtClock, fmtDuration, fmtMoney, timeAgo, toMs } from "../lib/utils";
 import { Button, STATUS_META, StatusBadge } from "./ui";
 
 const TABS: OrderStatus[] = ["placed", "accepted", "rider_assigned", "picked_up", "delivered", "cancelled"];
 const RENDER_LIMIT = 100;
+export const SLA_WARN_SECONDS = 30;
+
+const slaRemaining = (o: OrderDetail, now: number) => AUTO_CANCEL_SECONDS - (now - toMs(o.created_at)) / 1000;
 
 function sortFor(status: OrderStatus): (a: OrderDetail, b: OrderDetail) => number {
   switch (status) {
@@ -24,6 +27,7 @@ function sortFor(status: OrderStatus): (a: OrderDetail, b: OrderDetail) => numbe
 
 interface Props {
   orders: OrderDetail[];
+  stores: Store[];
   riders: Record<number, Rider>;
   now: number;
   busyIds: Set<number>;
@@ -32,20 +36,66 @@ interface Props {
   onSelectRider: (id: number) => void;
 }
 
-export default function OrdersBoard({ orders, riders, now, busyIds, onAccept, onCancel, onSelectRider }: Props) {
+export default function OrdersBoard({ orders, stores, riders, now, busyIds, onAccept, onCancel, onSelectRider }: Props) {
   const [tab, setTab] = useState<OrderStatus>("placed");
+  const [query, setQuery] = useState("");
+  const [storeId, setStoreId] = useState<number | "all">("all");
+  const q = useDeferredValue(query.trim().toLowerCase().replace(/^#/, ""));
+
+  const filtered = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          (storeId === "all" || o.store_id === storeId) &&
+          (!q || String(o.id).startsWith(q) || o.customer_name.toLowerCase().includes(q)),
+      ),
+    [orders, storeId, q],
+  );
 
   const grouped = useMemo(() => {
     const g = Object.fromEntries(TABS.map((s) => [s, [] as OrderDetail[]])) as Record<OrderStatus, OrderDetail[]>;
-    for (const o of orders) g[o.status].push(o);
+    for (const o of filtered) g[o.status].push(o);
     for (const s of TABS) g[s].sort(sortFor(s));
     return g;
-  }, [orders]);
+  }, [filtered]);
 
+  const atRisk = grouped.placed.filter((o) => slaRemaining(o, now) < SLA_WARN_SECONDS).length;
   const list = grouped[tab];
+  const filtering = q !== "" || storeId !== "all";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex gap-2 border-b border-slate-800 px-3 pt-3 pb-2">
+        <label className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search #ID or customer"
+            aria-label="Search orders by ID or customer name"
+            className="w-full rounded-lg border border-slate-800 bg-slate-900 py-1.5 pl-8 pr-7 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-indigo-500"
+          />
+          {query && (
+            <button onClick={() => setQuery("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200" aria-label="Clear search">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </label>
+        <select
+          value={storeId}
+          onChange={(e) => setStoreId(e.target.value === "all" ? "all" : Number(e.target.value))}
+          aria-label="Filter by store"
+          className="w-36 shrink-0 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-indigo-500"
+        >
+          <option value="all">All stores</option>
+          {stores.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name.replace(/^SwiftOps\s+/, "")}
+            </option>
+          ))}
+        </select>
+      </div>
+
       <div className="no-scrollbar flex gap-1 overflow-x-auto border-b border-slate-800 px-3 py-2">
         {TABS.map((s) => (
           <button
@@ -59,6 +109,11 @@ export default function OrdersBoard({ orders, riders, now, busyIds, onAccept, on
             <span className={cx("h-1.5 w-1.5 rounded-full", STATUS_META[s].dot)} />
             {STATUS_META[s].label}
             <span className="rounded-md bg-slate-950/60 px-1.5 font-mono text-[10px] text-slate-300">{grouped[s].length}</span>
+            {s === "placed" && atRisk > 0 && (
+              <span className="animate-pulse rounded-md bg-rose-500 px-1.5 font-mono text-[10px] font-semibold text-white" title={`${atRisk} order(s) about to auto-cancel`}>
+                {atRisk}!
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -66,7 +121,7 @@ export default function OrdersBoard({ orders, riders, now, busyIds, onAccept, on
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         {list.length === 0 && (
           <div className="rounded-xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-500">
-            No {STATUS_META[tab].label.toLowerCase()} orders
+            {filtering ? "No orders match the current filters" : `No ${STATUS_META[tab].label.toLowerCase()} orders`}
           </div>
         )}
         {list.slice(0, RENDER_LIMIT).map((o) => (
@@ -109,11 +164,17 @@ const OrderCard = memo(function OrderCard({
   onSelectRider: (id: number) => void;
 }) {
   const canCancel = o.status === "placed" || o.status === "accepted";
-  const remaining = o.status === "placed" ? AUTO_CANCEL_SECONDS - (now - toMs(o.created_at)) / 1000 : 0;
+  const remaining = o.status === "placed" ? slaRemaining(o, now) : 0;
   const pct = Math.max(0, Math.min(100, (remaining / AUTO_CANCEL_SECONDS) * 100));
+  const critical = o.status === "placed" && remaining < SLA_WARN_SECONDS;
 
   return (
-    <article className="rounded-xl border border-slate-800 bg-slate-900 p-3 transition hover:border-slate-700">
+    <article
+      className={cx(
+        "rounded-xl border bg-slate-900 p-3 transition",
+        critical ? "border-rose-500/60 shadow-[0_0_0_1px_rgba(244,63,94,0.25),0_0_18px_-4px_rgba(244,63,94,0.45)]" : "border-slate-800 hover:border-slate-700",
+      )}
+    >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -125,16 +186,22 @@ const OrderCard = memo(function OrderCard({
             {o.store.name}
           </p>
         </div>
-        <div className="text-right">
+        <div className="flex flex-col items-end gap-1">
           <div className="text-sm font-semibold text-slate-100">{fmtMoney(o.amount)}</div>
-          <StatusBadge status={o.status} />
+          {critical ? (
+            <span className="inline-flex animate-pulse items-center gap-1 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 px-2 py-0.5 text-[11px] font-semibold text-white shadow-lg shadow-rose-500/30">
+              <Flame className="h-3 w-3" /> SLA {fmtClock(remaining)}
+            </span>
+          ) : (
+            <StatusBadge status={o.status} />
+          )}
         </div>
       </div>
 
       {o.status === "placed" && (
         <div className="mt-3">
           <div className="flex items-center justify-between text-[11px]">
-            <span className={cx("flex items-center gap-1", remaining < 30 ? "text-rose-300" : "text-slate-400")}>
+            <span className={cx("flex items-center gap-1", critical ? "font-medium text-rose-300" : "text-slate-400")}>
               <Clock className="h-3 w-3" />
               {remaining > 0 ? <>Auto-cancel in {fmtClock(remaining)}</> : "Auto-cancelling…"}
             </span>
@@ -142,7 +209,7 @@ const OrderCard = memo(function OrderCard({
           </div>
           <div className="mt-1 h-1 overflow-hidden rounded-full bg-slate-800">
             <div
-              className={cx("h-full rounded-full transition-[width] duration-1000 ease-linear", remaining < 30 ? "bg-rose-500" : "bg-sky-500")}
+              className={cx("h-full rounded-full transition-[width] duration-1000 ease-linear", critical ? "bg-gradient-to-r from-rose-500 to-amber-400" : "bg-sky-500")}
               style={{ width: `${pct}%` }}
             />
           </div>
@@ -174,18 +241,16 @@ const OrderCard = memo(function OrderCard({
         </div>
       )}
 
-      {(o.status === "placed" || canCancel) && (
+      {canCancel && (
         <div className="mt-3 flex gap-2">
           {o.status === "placed" && (
             <Button variant="primary" size="sm" className="flex-1" loading={busy} onClick={() => onAccept(o.id)}>
               <Check className="h-3.5 w-3.5" /> Accept
             </Button>
           )}
-          {canCancel && (
-            <Button variant="danger" size="sm" className={o.status === "accepted" ? "flex-1" : ""} disabled={busy} onClick={() => onCancel(o.id)}>
-              <Ban className="h-3.5 w-3.5" /> Cancel
-            </Button>
-          )}
+          <Button variant="danger" size="sm" className={o.status === "accepted" ? "flex-1" : ""} disabled={busy} onClick={() => onCancel(o.id)}>
+            <Ban className="h-3.5 w-3.5" /> Cancel
+          </Button>
         </div>
       )}
     </article>

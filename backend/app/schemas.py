@@ -72,6 +72,10 @@ class RiderBrief(ORMModel):
     active_orders_count: int = Field(ge=0, le=2)
 
 
+class RiderAvailabilityUpdate(BaseModel):
+    is_online: bool
+
+
 # ---------- Orders ----------
 class OrderCreate(BaseModel):
     store_id: int = Field(gt=0)

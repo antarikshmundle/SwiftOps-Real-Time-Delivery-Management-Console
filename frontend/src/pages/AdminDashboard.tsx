@@ -1,37 +1,92 @@
-import { ChartColumn, LogOut, Plus, Zap } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowUpRight, ChartColumn, LogOut, Plus, Zap } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AnalyticsView from "../components/AnalyticsView";
 import CreateOrderModal from "../components/CreateOrderModal";
 import LiveMap from "../components/LiveMap";
+import OpsFeed from "../components/OpsFeed";
 import OrdersBoard from "../components/OrdersBoard";
 import RiderDrawer from "../components/RiderDrawer";
 import { Button, ConnectionPill, Toast } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 import { api, errorMessage } from "../lib/api";
 import { useLiveSocket, useNow, useToast } from "../lib/hooks";
-import { isActive, MAX_ACTIVE_ORDERS, type OrderDetail, type Rider, type RiderAdmin, type StateUpdate, type Store } from "../lib/types";
+import { orderEvent, riderEvent, type OpsEvent } from "../lib/opsEvents";
+import {
+  isActive,
+  MAX_ACTIVE_ORDERS,
+  type OrderDetail,
+  type Rider,
+  type RiderAdmin,
+  type RiderBrief,
+  type StateUpdate,
+  type Store,
+} from "../lib/types";
+import { DEVELOPER } from "../lib/brand";
 import { cx, toMs } from "../lib/utils";
+
+const PORTFOLIO_URL = DEVELOPER.portfolioUrl;
+const MAX_EVENTS = 150;
 
 export default function AdminDashboard() {
   const { token, user, logout } = useAuth();
   const [orders, setOrders] = useState<Record<number, OrderDetail>>({});
   const [riders, setRiders] = useState<Record<number, Rider>>({});
   const [stores, setStores] = useState<Store[]>([]);
+  const [events, setEvents] = useState<OpsEvent[]>([]);
   const [selectedRiderId, setSelectedRiderId] = useState<number | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [busyIds, setBusyIds] = useState<Set<number>>(() => new Set());
+  const [rushing, setRushing] = useState(false);
+  const [togglingRider, setTogglingRider] = useState<number | null>(null);
   const { toast, showToast, dismissToast } = useToast();
   const now = useNow(1000);
 
-  const upsertOrders = useCallback((list: OrderDetail[]) => {
-    if (!list.length) return;
-    setOrders((prev) => {
-      const next = { ...prev };
-      for (const o of list) next[o.id] = o;
-      return next;
-    });
+  // Refs mirror state synchronously so REST responses and socket pushes for the same change
+  // are diffed against the latest snapshot -> each ops event is logged exactly once.
+  const ordersRef = useRef(orders);
+  const ridersRef = useRef(riders);
+
+  const pushEvents = useCallback((evs: OpsEvent[]) => {
+    if (evs.length) setEvents((prev) => [...evs.reverse(), ...prev].slice(0, MAX_EVENTS));
   }, []);
+
+  const applyOrders = useCallback(
+    (list: OrderDetail[]) => {
+      if (!list.length) return;
+      const prev = ordersRef.current;
+      const next = { ...prev };
+      const evs: OpsEvent[] = [];
+      for (const o of list) {
+        const ev = orderEvent(prev[o.id], o, o.rider_id != null ? ridersRef.current[o.rider_id]?.name : undefined);
+        if (ev) evs.push(ev);
+        next[o.id] = o;
+      }
+      ordersRef.current = next;
+      setOrders(next);
+      pushEvents(evs);
+    },
+    [pushEvents],
+  );
+
+  const applyRiders = useCallback(
+    (list: RiderBrief[]) => {
+      if (!list.length) return;
+      const prev = ridersRef.current;
+      const next = { ...prev };
+      const evs: OpsEvent[] = [];
+      for (const r of list) {
+        const merged = { ...prev[r.id], ...r };
+        const ev = riderEvent(prev[r.id], merged);
+        if (ev) evs.push(ev);
+        next[r.id] = merged;
+      }
+      ridersRef.current = next;
+      setRiders(next);
+      pushEvents(evs);
+    },
+    [pushEvents],
+  );
 
   const hydrate = useCallback(async () => {
     if (!token) return;
@@ -41,8 +96,10 @@ export default function AdminDashboard() {
         api<RiderAdmin[]>("/api/riders", { token }),
         api<Store[]>("/api/stores", { token }),
       ]);
-      setOrders(Object.fromEntries(o.map((x) => [x.id, x])));
-      setRiders(Object.fromEntries(r.map((x) => [x.id, x])));
+      ordersRef.current = Object.fromEntries(o.map((x) => [x.id, x]));
+      ridersRef.current = Object.fromEntries(r.map((x) => [x.id, x]));
+      setOrders(ordersRef.current);
+      setRiders(ridersRef.current);
       setStores(s);
     } catch (err) {
       showToast(errorMessage(err), "error");
@@ -51,16 +108,10 @@ export default function AdminDashboard() {
 
   const onUpdate = useCallback(
     (u: StateUpdate) => {
-      upsertOrders(u.orders);
-      if (u.riders.length) {
-        setRiders((prev) => {
-          const next = { ...prev };
-          for (const r of u.riders) next[r.id] = { ...prev[r.id], ...r };
-          return next;
-        });
-      }
+      applyRiders(u.riders); // riders first so order events can name the rider
+      applyOrders(u.orders);
     },
-    [upsertOrders],
+    [applyOrders, applyRiders],
   );
 
   useEffect(() => {
@@ -74,7 +125,7 @@ export default function AdminDashboard() {
       setBusyIds((s) => new Set(s).add(id));
       try {
         const o = await api<OrderDetail>(`/api/orders/${id}/${action}`, { method: "POST", token });
-        upsertOrders([o]);
+        applyOrders([o]);
         if (action === "cancel") showToast(`Order #${id} cancelled`, "info");
         else if (o.status === "rider_assigned") showToast(`Order #${id} assigned to ${o.rider?.name ?? "rider"}`, "success");
         else showToast(`Order #${id} accepted — waiting for a free rider`, "info");
@@ -88,10 +139,41 @@ export default function AdminDashboard() {
         });
       }
     },
-    [token, upsertOrders, showToast],
+    [token, applyOrders, showToast],
   );
   const onAccept = useCallback((id: number) => void orderAction(id, "accept"), [orderAction]);
   const onCancel = useCallback((id: number) => void orderAction(id, "cancel"), [orderAction]);
+
+  const simulateRush = useCallback(async () => {
+    if (!token) return;
+    setRushing(true);
+    try {
+      const created = await api<OrderDetail[]>("/api/orders/simulate-rush", { method: "POST", token });
+      applyOrders(created);
+      showToast(`⚡ Rush: ${created.length} orders placed — accept within 2 min`, "success");
+    } catch (err) {
+      showToast(errorMessage(err), "error");
+    } finally {
+      setRushing(false);
+    }
+  }, [token, applyOrders, showToast]);
+
+  const toggleAvailability = useCallback(
+    async (riderId: number, isOnline: boolean) => {
+      if (!token) return;
+      setTogglingRider(riderId);
+      try {
+        const r = await api<RiderBrief>(`/api/riders/${riderId}/availability`, { method: "PATCH", token, body: { is_online: isOnline } });
+        applyRiders([r]);
+        showToast(`${r.name} is now ${r.is_online ? "online" : "offline"}`, "success");
+      } catch (err) {
+        showToast(errorMessage(err), "error");
+      } finally {
+        setTogglingRider(null);
+      }
+    },
+    [token, applyRiders, showToast],
+  );
 
   const orderList = useMemo(() => Object.values(orders), [orders]);
   const riderList = useMemo(() => Object.values(riders).sort((a, b) => a.id - b.id), [riders]);
@@ -133,14 +215,34 @@ export default function AdminDashboard() {
           </div>
         </div>
         <ConnectionPill connected={connected} />
+        <a
+          href={PORTFOLIO_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="hidden items-center gap-0.5 text-[11px] text-slate-500 transition hover:text-indigo-300 xl:inline-flex"
+        >
+          Built by Antariksh Mundle <ArrowUpRight className="h-3 w-3" />
+        </a>
         <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
           <Button variant={showAnalytics ? "primary" : "secondary"} onClick={() => setShowAnalytics((v) => !v)} aria-label="Analytics">
             <ChartColumn className="h-4 w-4" /> <span className="hidden sm:inline">Analytics</span>
           </Button>
+          <Button
+            variant="secondary"
+            onClick={simulateRush}
+            loading={rushing}
+            disabled={!stores.length}
+            aria-label="Simulate rush: place 5 random orders"
+            title="Place 5 random orders across all stores"
+            className="text-amber-200 ring-amber-500/30 hover:bg-amber-500/10"
+          >
+            {!rushing && <span aria-hidden>⚡</span>}
+            <span className="hidden md:inline">Simulate Rush (5)</span>
+          </Button>
           <Button variant="primary" onClick={() => setShowCreate(true)} disabled={!stores.length} aria-label="New order">
             <Plus className="h-4 w-4" /> <span className="hidden sm:inline">New Order</span>
           </Button>
-          <span className="hidden text-xs text-slate-500 md:inline">{user?.name}</span>
+          <span className="hidden text-xs text-slate-500 2xl:inline">{user?.name}</span>
           <Button variant="ghost" onClick={logout} aria-label="Log out">
             <LogOut className="h-4 w-4" />
           </Button>
@@ -164,6 +266,7 @@ export default function AdminDashboard() {
           </div>
           <OrdersBoard
             orders={orderList}
+            stores={stores}
             riders={riders}
             now={now}
             busyIds={busyIds}
@@ -171,6 +274,16 @@ export default function AdminDashboard() {
             onCancel={onCancel}
             onSelectRider={setSelectedRiderId}
           />
+          <footer className="shrink-0 border-t border-slate-800 px-3 py-1.5 text-center">
+            <a
+              href={PORTFOLIO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 text-[11px] text-slate-500 transition hover:text-indigo-300"
+            >
+              Built by Antariksh Mundle <ArrowUpRight className="h-3 w-3" />
+            </a>
+          </footer>
         </section>
 
         <section className="relative order-1 h-[45dvh] shrink-0 lg:order-2 lg:h-auto lg:flex-1">
@@ -181,7 +294,16 @@ export default function AdminDashboard() {
             selectedRiderId={selectedRiderId}
             onSelectRider={setSelectedRiderId}
           />
-          {selectedRider && <RiderDrawer rider={selectedRider} activeOrders={selectedOrders} onClose={() => setSelectedRiderId(null)} />}
+          <OpsFeed events={events} onSelectRider={setSelectedRiderId} onClear={() => setEvents([])} />
+          {selectedRider && (
+            <RiderDrawer
+              rider={selectedRider}
+              activeOrders={selectedOrders}
+              onClose={() => setSelectedRiderId(null)}
+              onToggleAvailability={toggleAvailability}
+              toggling={togglingRider === selectedRider.id}
+            />
+          )}
         </section>
       </div>
 
@@ -191,7 +313,7 @@ export default function AdminDashboard() {
           token={token}
           onClose={() => setShowCreate(false)}
           onCreated={(o) => {
-            upsertOrders([o]);
+            applyOrders([o]);
             setShowCreate(false);
             showToast(`Order #${o.id} placed for ${o.customer_name}`, "success");
           }}

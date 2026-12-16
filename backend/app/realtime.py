@@ -47,9 +47,13 @@ async def connect(sid, environ, auth=None):
         raise socketio.exceptions.ConnectionRefusedError("rider profile missing")
 
 
-async def broadcast_state(order_ids: Iterable[int] = (), riders_moved: bool = False) -> None:
+async def broadcast_state(
+    order_ids: Iterable[int] = (), riders_moved: bool = False, rider_ids: Iterable[int] = ()
+) -> None:
+    """`rider_ids`: rider rooms to notify even without order changes (e.g. availability toggles)."""
     ids = set(order_ids)
-    if not ids and not riders_moved:
+    extra_riders = set(rider_ids)
+    if not ids and not riders_moved and not extra_riders:
         return
     try:
         async with SessionLocal() as db:
@@ -74,7 +78,7 @@ async def broadcast_state(order_ids: Iterable[int] = (), riders_moved: bool = Fa
         for o in order_payload:
             if o["rider_id"] is not None:
                 per_rider[o["rider_id"]].append(o)
-        targets = set(per_rider)
+        targets = set(per_rider) | extra_riders
         if riders_moved:
             targets |= {rid for rid, r in rider_payload.items() if r["active_orders_count"] > 0}
         for rid in targets:

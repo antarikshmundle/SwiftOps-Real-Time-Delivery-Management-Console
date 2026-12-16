@@ -1,3 +1,6 @@
+import random
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,6 +9,7 @@ from app.auth import require_admin
 from app.database import get_db
 from app.models import Order, Store
 from app.realtime import broadcast_state
+from app.seed import CUSTOMERS
 from app.schemas import OrderCreate, OrderDetail, OrderStatus
 from app.services.dispatch import accept_order, cancel_order, dispatch_lock
 from app.services.queries import order_load_options
@@ -49,6 +53,42 @@ async def create_order(body: OrderCreate, db: AsyncSession = Depends(get_db)):
     detail = await _load_detail(db, order.id)
     await broadcast_state([order.id])
     return detail
+
+
+RUSH_SIZE = 5
+RUSH_OFFSET_DEG = 0.02  # customers within ~2 km of the store
+
+
+@router.post("/simulate-rush", response_model=list[OrderDetail], status_code=status.HTTP_201_CREATED)
+async def simulate_rush(db: AsyncSession = Depends(get_db)):
+    """Place RUSH_SIZE random orders spread round-robin across stores (demo for the cap + auto-cancel)."""
+    stores = (await db.scalars(select(Store).order_by(Store.id))).all()
+    if not stores:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No stores configured")
+    rng = random.SystemRandom()
+    orders = []
+    for i in range(RUSH_SIZE):
+        store = stores[i % len(stores)]
+        orders.append(
+            Order(
+                store_id=store.id,
+                customer_name=rng.choice(CUSTOMERS),
+                customer_lat=round(max(-90.0, min(90.0, store.lat + rng.uniform(-RUSH_OFFSET_DEG, RUSH_OFFSET_DEG))), 6),
+                customer_lng=round(max(-180.0, min(180.0, store.lng + rng.uniform(-RUSH_OFFSET_DEG, RUSH_OFFSET_DEG))), 6),
+                amount=Decimal(str(round(rng.uniform(120, 1200), 2))),
+                status="placed",
+            )
+        )
+    db.add_all(orders)
+    await db.commit()
+    ids = [o.id for o in orders]
+    result = (
+        await db.scalars(
+            select(Order).where(Order.id.in_(ids)).options(*order_load_options()).order_by(Order.id)
+        )
+    ).all()
+    await broadcast_state(ids)
+    return result
 
 
 @router.post("/{order_id}/accept", response_model=OrderDetail)

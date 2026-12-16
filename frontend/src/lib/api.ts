@@ -27,7 +27,7 @@ function formatDetail(detail: unknown): string | null {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PATCH";
   body?: unknown;
   token?: string | null;
   signal?: AbortSignal;

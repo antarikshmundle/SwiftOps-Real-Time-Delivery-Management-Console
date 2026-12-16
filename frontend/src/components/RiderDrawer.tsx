@@ -10,14 +10,45 @@ export function orderTarget(o: OrderDetail): { label: string; lat: number; lng: 
     : { label: o.customer_name, lat: o.customer_lat, lng: o.customer_lng };
 }
 
+function AvailabilitySwitch({
+  online,
+  busy,
+  onChange,
+}: {
+  online: boolean;
+  busy: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={online}
+      aria-label={online ? "Set rider offline" : "Set rider online"}
+      disabled={busy}
+      onClick={() => onChange(!online)}
+      className={cx(
+        "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 disabled:opacity-60",
+        online ? "bg-emerald-500" : "bg-slate-700",
+      )}
+    >
+      <span className={cx("inline-block h-5 w-5 rounded-full bg-white shadow transition-transform", online ? "translate-x-5" : "translate-x-0.5", busy && "animate-pulse")} />
+    </button>
+  );
+}
+
 export default function RiderDrawer({
   rider,
   activeOrders,
   onClose,
+  onToggleAvailability,
+  toggling = false,
 }: {
   rider: Rider;
   activeOrders: OrderDetail[];
   onClose: () => void;
+  onToggleAvailability: (riderId: number, isOnline: boolean) => void;
+  toggling?: boolean;
 }) {
   const load = rider.active_orders_count;
   const status = !rider.is_online ? "Offline" : load === 0 ? "Idle" : load >= MAX_ACTIVE_ORDERS ? "At capacity" : "On delivery";
@@ -40,6 +71,19 @@ export default function RiderDrawer({
       </header>
 
       <div className="grid grid-cols-2 gap-2 p-4">
+        <div className="col-span-2 flex items-center justify-between gap-3 rounded-lg bg-slate-950/60 p-2.5 ring-1 ring-inset ring-slate-800">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">{rider.is_online ? "Online" : "Offline"}</p>
+            <p className="text-[11px] text-slate-500">
+              {rider.is_online
+                ? load > 0
+                  ? "Must finish active orders before going offline"
+                  : "Eligible for auto-assignment"
+                : "Excluded from auto-assignment"}
+            </p>
+          </div>
+          <AvailabilitySwitch online={rider.is_online} busy={toggling} onChange={(next) => onToggleAvailability(rider.id, next)} />
+        </div>
         <div className="rounded-lg bg-slate-950/60 p-2.5 ring-1 ring-inset ring-slate-800">
           <p className="text-[11px] text-slate-500">Status</p>
           <p className="mt-0.5 flex items-center gap-1.5 text-sm font-medium">
