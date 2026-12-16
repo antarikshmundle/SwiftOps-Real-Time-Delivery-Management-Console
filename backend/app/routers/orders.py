@@ -11,7 +11,7 @@ from app.models import Order, Store
 from app.realtime import broadcast_state
 from app.seed import CUSTOMERS
 from app.schemas import OrderCreate, OrderDetail, OrderStatus
-from app.services.dispatch import accept_order, cancel_order, dispatch_lock
+from app.services.dispatch import accept_order, cancel_order, dispatch_lock, toggle_priority
 from app.services.queries import order_load_options
 
 router = APIRouter(prefix="/api/orders", tags=["orders"], dependencies=[Depends(require_admin)])
@@ -98,6 +98,16 @@ async def accept(order_id: int, db: AsyncSession = Depends(get_db)):
         await db.commit()
     detail = await _load_detail(db, order_id)
     await broadcast_state([order_id], riders_moved=detail.rider_id is not None)
+    return detail
+
+
+@router.post("/{order_id}/priority", response_model=OrderDetail)
+async def priority(order_id: int, db: AsyncSession = Depends(get_db)):
+    async with dispatch_lock:
+        await toggle_priority(db, order_id)
+        await db.commit()
+    detail = await _load_detail(db, order_id)
+    await broadcast_state([order_id])
     return detail
 
 

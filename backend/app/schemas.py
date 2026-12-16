@@ -94,6 +94,7 @@ class OrderOut(ORMModel):
     customer_lng: float
     amount: MoneyOut
     status: OrderStatus
+    is_priority: bool = False
     created_at: UtcDatetime
     accepted_at: UtcDatetime | None
     picked_up_at: UtcDatetime | None

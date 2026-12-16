@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChartColumn, LogOut, Plus, Zap } from "lucide-react";
+import { ArrowUpRight, ChartColumn, LogOut, Plus, Volume2, VolumeX, Zap } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AnalyticsView from "../components/AnalyticsView";
 import CreateOrderModal from "../components/CreateOrderModal";
@@ -22,10 +22,22 @@ import {
   type Store,
 } from "../lib/types";
 import { DEVELOPER } from "../lib/brand";
-import { cx, toMs } from "../lib/utils";
+import { loadSoundEnabled, playChime, saveSoundEnabled, type ChimeKind } from "../lib/sound";
+import { byDispatchOrder, cx } from "../lib/utils";
 
 const PORTFOLIO_URL = DEVELOPER.portfolioUrl;
 const MAX_EVENTS = 150;
+
+// Most significant event in a batch wins; one chime per batch.
+const CHIME_FOR: Partial<Record<OpsEvent["kind"], ChimeKind>> = {
+  auto_cancelled: "auto_cancel",
+  placed: "new_order",
+  delivered: "delivered",
+};
+const CHIME_RANK: ChimeKind[] = ["auto_cancel", "new_order", "delivered"];
+
+const isTypingTarget = (el: EventTarget | null) =>
+  el instanceof HTMLElement && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
 
 export default function AdminDashboard() {
   const { token, user, logout } = useAuth();
@@ -39,6 +51,7 @@ export default function AdminDashboard() {
   const [busyIds, setBusyIds] = useState<Set<number>>(() => new Set());
   const [rushing, setRushing] = useState(false);
   const [togglingRider, setTogglingRider] = useState<number | null>(null);
+  const [soundOn, setSoundOn] = useState(loadSoundEnabled);
   const { toast, showToast, dismissToast } = useToast();
   const now = useNow(1000);
 
@@ -46,9 +59,25 @@ export default function AdminDashboard() {
   // are diffed against the latest snapshot -> each ops event is logged exactly once.
   const ordersRef = useRef(orders);
   const ridersRef = useRef(riders);
+  const soundRef = useRef(soundOn);
+  soundRef.current = soundOn;
 
   const pushEvents = useCallback((evs: OpsEvent[]) => {
-    if (evs.length) setEvents((prev) => [...evs.reverse(), ...prev].slice(0, MAX_EVENTS));
+    if (!evs.length) return;
+    if (soundRef.current) {
+      const kinds = new Set(evs.map((e) => CHIME_FOR[e.kind]).filter(Boolean));
+      const chime = CHIME_RANK.find((k) => kinds.has(k));
+      if (chime) playChime(chime);
+    }
+    setEvents((prev) => [...[...evs].reverse(), ...prev].slice(0, MAX_EVENTS));
+  }, []);
+
+  const toggleSound = useCallback(() => {
+    const next = !soundRef.current;
+    soundRef.current = next;
+    saveSoundEnabled(next);
+    if (next) playChime("unmute"); // runs inside the click gesture -> unlocks the AudioContext
+    setSoundOn(next);
   }, []);
 
   const applyOrders = useCallback(
@@ -120,13 +149,15 @@ export default function AdminDashboard() {
   const connected = useLiveSocket(token, onUpdate, hydrate);
 
   const orderAction = useCallback(
-    async (id: number, action: "accept" | "cancel") => {
+    async (id: number, action: "accept" | "cancel" | "priority") => {
       if (!token) return;
       setBusyIds((s) => new Set(s).add(id));
       try {
         const o = await api<OrderDetail>(`/api/orders/${id}/${action}`, { method: "POST", token });
         applyOrders([o]);
-        if (action === "cancel") showToast(`Order #${id} cancelled`, "info");
+        if (action === "priority")
+          showToast(o.is_priority ? `★ Order #${id} is now PRIORITY — dispatched first` : `Order #${id} priority removed`, "info");
+        else if (action === "cancel") showToast(`Order #${id} cancelled`, "info");
         else if (o.status === "rider_assigned") showToast(`Order #${id} assigned to ${o.rider?.name ?? "rider"}`, "success");
         else showToast(`Order #${id} accepted — waiting for a free rider`, "info");
       } catch (err) {
@@ -143,6 +174,31 @@ export default function AdminDashboard() {
   );
   const onAccept = useCallback((id: number) => void orderAction(id, "accept"), [orderAction]);
   const onCancel = useCallback((id: number) => void orderAction(id, "cancel"), [orderAction]);
+  const onTogglePriority = useCallback((id: number) => void orderAction(id, "priority"), [orderAction]);
+
+  // Keyboard shortcuts: N = new order, A = analytics, Esc = close drawers/modals.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowCreate(false);
+        setShowAnalytics(false);
+        setSelectedRiderId(null);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || isTypingTarget(e.target)) return;
+      const key = e.key.toLowerCase();
+      if (key === "n" && stores.length) {
+        e.preventDefault();
+        setShowAnalytics(false);
+        setShowCreate(true);
+      } else if (key === "a" && !showCreate) {
+        e.preventDefault();
+        setShowAnalytics((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stores.length, showCreate]);
 
   const simulateRush = useCallback(async () => {
     if (!token) return;
@@ -184,7 +240,7 @@ export default function AdminDashboard() {
       if (!m.has(o.rider_id)) m.set(o.rider_id, []);
       m.get(o.rider_id)!.push(o);
     }
-    for (const l of m.values()) l.sort((a, b) => toMs(a.accepted_at) - toMs(b.accepted_at) || a.id - b.id);
+    for (const l of m.values()) l.sort(byDispatchOrder);
     return m;
   }, [orderList]);
 
@@ -224,7 +280,23 @@ export default function AdminDashboard() {
           Built by Antariksh Mundle <ArrowUpRight className="h-3 w-3" />
         </a>
         <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-          <Button variant={showAnalytics ? "primary" : "secondary"} onClick={() => setShowAnalytics((v) => !v)} aria-label="Analytics">
+          <Button
+            variant="ghost"
+            onClick={toggleSound}
+            aria-pressed={soundOn}
+            aria-label={soundOn ? "Mute alert chimes" : "Unmute alert chimes"}
+            title={soundOn ? "Chimes on (new order · delivery · auto-cancel)" : "Chimes muted"}
+            className={soundOn ? "text-indigo-300" : "text-slate-500"}
+          >
+            {soundOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </Button>
+          <Button
+            variant={showAnalytics ? "primary" : "secondary"}
+            onClick={() => setShowAnalytics((v) => !v)}
+            aria-label="Analytics"
+            aria-keyshortcuts="A"
+            title="Analytics (A)"
+          >
             <ChartColumn className="h-4 w-4" /> <span className="hidden sm:inline">Analytics</span>
           </Button>
           <Button
@@ -239,7 +311,14 @@ export default function AdminDashboard() {
             {!rushing && <span aria-hidden>⚡</span>}
             <span className="hidden md:inline">Simulate Rush (5)</span>
           </Button>
-          <Button variant="primary" onClick={() => setShowCreate(true)} disabled={!stores.length} aria-label="New order">
+          <Button
+            variant="primary"
+            onClick={() => setShowCreate(true)}
+            disabled={!stores.length}
+            aria-label="New order"
+            aria-keyshortcuts="N"
+            title="New order (N)"
+          >
             <Plus className="h-4 w-4" /> <span className="hidden sm:inline">New Order</span>
           </Button>
           <span className="hidden text-xs text-slate-500 2xl:inline">{user?.name}</span>
@@ -272,9 +351,18 @@ export default function AdminDashboard() {
             busyIds={busyIds}
             onAccept={onAccept}
             onCancel={onCancel}
+            onTogglePriority={onTogglePriority}
             onSelectRider={setSelectedRiderId}
           />
-          <footer className="shrink-0 border-t border-slate-800 px-3 py-1.5 text-center">
+          <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800 px-3 py-1.5">
+            <span className="hidden items-center gap-1 text-[10px] text-slate-600 sm:flex" aria-label="Keyboard shortcuts">
+              {[["N", "new"], ["A", "analytics"], ["Esc", "close"]].map(([k, label]) => (
+                <span key={k} className="flex items-center gap-1">
+                  <kbd className="rounded border border-slate-700 bg-slate-900 px-1 font-mono text-[10px] text-slate-400">{k}</kbd>
+                  {label}
+                </span>
+              ))}
+            </span>
             <a
               href={PORTFOLIO_URL}
               target="_blank"
@@ -293,6 +381,7 @@ export default function AdminDashboard() {
             routeOrders={selectedOrders}
             selectedRiderId={selectedRiderId}
             onSelectRider={setSelectedRiderId}
+            telemetry
           />
           <OpsFeed events={events} onSelectRider={setSelectedRiderId} onClear={() => setEvents([])} />
           {selectedRider && (

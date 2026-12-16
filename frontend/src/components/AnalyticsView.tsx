@@ -1,6 +1,6 @@
-import { Gauge, IndianRupee, Package, Percent, RefreshCw, Timer, X } from "lucide-react";
+import { Download, Gauge, IndianRupee, Package, Percent, RefreshCw, Timer, X } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, errorMessage } from "../lib/api";
+import { api, downloadFile, errorMessage } from "../lib/api";
 import type { Analytics, OrderStatus } from "../lib/types";
 import { fmtDuration, fmtMoney } from "../lib/utils";
 import { Button, Card, STATUS_META, Spinner } from "./ui";
@@ -30,6 +30,22 @@ export default function AnalyticsView({ open, token, refreshKey, onClose }: Prop
   const [data, setData] = useState<Analytics | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exported, setExported] = useState<string | null>(null);
+
+  const exportCsv = useCallback(async () => {
+    setExporting(true);
+    setExported(null);
+    try {
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
+      setExported(await downloadFile("/api/analytics/export", token, `swiftops-orders-${stamp}.csv`));
+      setError(null);
+    } catch (err) {
+      setError(`CSV export failed: ${errorMessage(err)}`);
+    } finally {
+      setExporting(false);
+    }
+  }, [token]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -78,6 +94,17 @@ export default function AnalyticsView({ open, token, refreshKey, onClose }: Prop
         </header>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-slate-200">Ops report</p>
+              <p className="truncate text-xs text-slate-500">
+                {exported ? `Saved ${exported}` : "All orders · store, rider, status, priority, delivery time"}
+              </p>
+            </div>
+            <Button variant="primary" size="sm" onClick={exportCsv} loading={exporting}>
+              {!exporting && <Download className="h-3.5 w-3.5" />} Download CSV Report
+            </Button>
+          </div>
           {error && <p className="rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-300 ring-1 ring-inset ring-rose-500/30">{error}</p>}
           {!data ? (
             <Spinner label="Loading analytics…" />

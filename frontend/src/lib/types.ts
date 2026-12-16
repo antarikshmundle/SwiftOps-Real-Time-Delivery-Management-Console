@@ -45,6 +45,7 @@ export interface Order {
   customer_lng: number;
   amount: number;
   status: OrderStatus;
+  is_priority: boolean;
   created_at: string;
   accepted_at: string | null;
   picked_up_at: string | null;

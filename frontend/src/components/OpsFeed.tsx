@@ -13,6 +13,7 @@ const KIND_STYLE: Record<OpsEventKind, { dot: string; label: string }> = {
   cancelled: { dot: "bg-rose-400", label: "CANCEL" },
   online: { dot: "bg-emerald-400", label: "ONLINE" },
   offline: { dot: "bg-slate-400", label: "OFFLINE" },
+  priority: { dot: "bg-yellow-400", label: "PRIO" },
 };
 
 const timeFmt = new Intl.DateTimeFormat("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });

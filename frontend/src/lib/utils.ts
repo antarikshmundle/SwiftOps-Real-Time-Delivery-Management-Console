@@ -3,6 +3,14 @@ export const RIDER_SPEED_MPS = 65; // 0.0006 deg/s, mirrors backend simulation
 
 export const toMs = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
 
+/** Mirrors the backend dispatch queue: priority first, then oldest accepted, then id. */
+export function byDispatchOrder(
+  a: { is_priority: boolean; accepted_at: string | null; id: number },
+  b: { is_priority: boolean; accepted_at: string | null; id: number },
+): number {
+  return Number(b.is_priority) - Number(a.is_priority) || toMs(a.accepted_at) - toMs(b.accepted_at) || a.id - b.id;
+}
+
 const pad = (n: number) => String(n).padStart(2, "0");
 
 export function fmtClock(seconds: number): string {

@@ -7,7 +7,7 @@ import { useAuth } from "../context/AuthContext";
 import { api, errorMessage } from "../lib/api";
 import { useLiveSocket, useNow, useToast } from "../lib/hooks";
 import { isActive, MAX_ACTIVE_ORDERS, type OrderDetail, type RiderBrief, type RiderOrders, type StateUpdate, type Store } from "../lib/types";
-import { RIDER_SPEED_MPS, cx, fmtDistance, fmtDuration, fmtMoney, haversineKm, timeAgo, toMs } from "../lib/utils";
+import { RIDER_SPEED_MPS, byDispatchOrder, cx, fmtDistance, fmtDuration, fmtMoney, haversineKm, timeAgo, toMs } from "../lib/utils";
 
 const HISTORY_LIMIT = 50;
 
@@ -59,7 +59,7 @@ export default function RiderDashboard() {
 
   const all = useMemo(() => Object.values(orders), [orders]);
   const active = useMemo(
-    () => all.filter(isActive).sort((a, b) => toMs(a.accepted_at) - toMs(b.accepted_at) || a.id - b.id),
+    () => all.filter(isActive).sort(byDispatchOrder),
     [all],
   );
   const past = useMemo(
@@ -176,6 +176,11 @@ export default function RiderDashboard() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold">
                         <span className="font-mono text-xs text-slate-500">#{o.id}</span> {o.customer_name}
+                        {o.is_priority && (
+                          <span className="ml-2 rounded bg-gradient-to-r from-yellow-300 to-amber-400 px-1.5 py-px align-middle text-[9px] font-extrabold tracking-[0.12em] text-slate-950">
+                            PRIORITY
+                          </span>
+                        )}
                       </span>
                       <StatusBadge status={o.status} />
                     </div>

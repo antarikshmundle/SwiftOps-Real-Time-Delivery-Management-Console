@@ -1,7 +1,7 @@
-import { Ban, Check, Clock, Flame, MapPin, Search, Truck, X } from "lucide-react";
+import { Ban, Check, Clock, Flame, MapPin, Search, Star, Truck, X } from "lucide-react";
 import { memo, useDeferredValue, useMemo, useState } from "react";
 import { AUTO_CANCEL_SECONDS, type OrderDetail, type OrderStatus, type Rider, type Store } from "../lib/types";
-import { cx, fmtClock, fmtDuration, fmtMoney, timeAgo, toMs } from "../lib/utils";
+import { byDispatchOrder, cx, fmtClock, fmtDuration, fmtMoney, timeAgo, toMs } from "../lib/utils";
 import { Button, STATUS_META, StatusBadge } from "./ui";
 
 const TABS: OrderStatus[] = ["placed", "accepted", "rider_assigned", "picked_up", "delivered", "cancelled"];
@@ -10,14 +10,16 @@ export const SLA_WARN_SECONDS = 30;
 
 const slaRemaining = (o: OrderDetail, now: number) => AUTO_CANCEL_SECONDS - (now - toMs(o.created_at)) / 1000;
 
+export const PRIORITY_STATUSES: OrderStatus[] = ["placed", "accepted", "rider_assigned", "picked_up"];
+
 function sortFor(status: OrderStatus): (a: OrderDetail, b: OrderDetail) => number {
   switch (status) {
-    case "placed": // most urgent (oldest) first
-      return (a, b) => toMs(a.created_at) - toMs(b.created_at);
+    case "placed": // priority first, then most urgent (oldest)
+      return (a, b) => Number(b.is_priority) - Number(a.is_priority) || toMs(a.created_at) - toMs(b.created_at);
     case "accepted":
     case "rider_assigned":
     case "picked_up":
-      return (a, b) => toMs(a.accepted_at) - toMs(b.accepted_at) || a.id - b.id;
+      return byDispatchOrder;
     case "delivered":
       return (a, b) => toMs(b.delivered_at) - toMs(a.delivered_at);
     default:
@@ -33,10 +35,21 @@ interface Props {
   busyIds: Set<number>;
   onAccept: (id: number) => void;
   onCancel: (id: number) => void;
+  onTogglePriority: (id: number) => void;
   onSelectRider: (id: number) => void;
 }
 
-export default function OrdersBoard({ orders, stores, riders, now, busyIds, onAccept, onCancel, onSelectRider }: Props) {
+export default function OrdersBoard({
+  orders,
+  stores,
+  riders,
+  now,
+  busyIds,
+  onAccept,
+  onCancel,
+  onTogglePriority,
+  onSelectRider,
+}: Props) {
   const [tab, setTab] = useState<OrderStatus>("placed");
   const [query, setQuery] = useState("");
   const [storeId, setStoreId] = useState<number | "all">("all");
@@ -133,6 +146,7 @@ export default function OrdersBoard({ orders, stores, riders, now, busyIds, onAc
             busy={busyIds.has(o.id)}
             onAccept={onAccept}
             onCancel={onCancel}
+            onTogglePriority={onTogglePriority}
             onSelectRider={onSelectRider}
           />
         ))}
@@ -153,6 +167,7 @@ const OrderCard = memo(function OrderCard({
   busy,
   onAccept,
   onCancel,
+  onTogglePriority,
   onSelectRider,
 }: {
   order: OrderDetail;
@@ -161,9 +176,11 @@ const OrderCard = memo(function OrderCard({
   busy: boolean;
   onAccept: (id: number) => void;
   onCancel: (id: number) => void;
+  onTogglePriority: (id: number) => void;
   onSelectRider: (id: number) => void;
 }) {
   const canCancel = o.status === "placed" || o.status === "accepted";
+  const canPrioritize = PRIORITY_STATUSES.includes(o.status);
   const remaining = o.status === "placed" ? slaRemaining(o, now) : 0;
   const pct = Math.max(0, Math.min(100, (remaining / AUTO_CANCEL_SECONDS) * 100));
   const critical = o.status === "placed" && remaining < SLA_WARN_SECONDS;
@@ -172,14 +189,38 @@ const OrderCard = memo(function OrderCard({
     <article
       className={cx(
         "rounded-xl border bg-slate-900 p-3 transition",
-        critical ? "border-rose-500/60 shadow-[0_0_0_1px_rgba(244,63,94,0.25),0_0_18px_-4px_rgba(244,63,94,0.45)]" : "border-slate-800 hover:border-slate-700",
+        critical
+          ? "border-rose-500/60 shadow-[0_0_0_1px_rgba(244,63,94,0.25),0_0_18px_-4px_rgba(244,63,94,0.45)]"
+          : o.is_priority
+            ? "border-yellow-400/50 shadow-[inset_3px_0_0_0_rgba(250,204,21,0.9)]"
+            : "border-slate-800 hover:border-slate-700",
       )}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            {canPrioritize && (
+              <button
+                onClick={() => onTogglePriority(o.id)}
+                disabled={busy}
+                aria-pressed={o.is_priority}
+                aria-label={o.is_priority ? `Remove priority from order ${o.id}` : `Mark order ${o.id} as priority`}
+                title={o.is_priority ? "Remove priority" : "Mark as priority — dispatched first"}
+                className={cx(
+                  "-ml-1 rounded-md p-0.5 transition disabled:opacity-50",
+                  o.is_priority ? "text-yellow-400 hover:text-yellow-300" : "text-slate-600 hover:bg-slate-800 hover:text-yellow-300",
+                )}
+              >
+                <Star className="h-3.5 w-3.5" fill={o.is_priority ? "currentColor" : "none"} />
+              </button>
+            )}
             <span className="font-mono text-xs text-slate-500">#{o.id}</span>
             <h3 className="truncate text-sm font-semibold text-slate-100">{o.customer_name}</h3>
+            {o.is_priority && (
+              <span className="shrink-0 rounded bg-gradient-to-r from-yellow-300 to-amber-400 px-1.5 py-px text-[9px] font-extrabold tracking-[0.12em] text-slate-950 shadow-sm shadow-amber-500/40">
+                PRIORITY
+              </span>
+            )}
           </div>
           <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-slate-400">
             <MapPin className="h-3 w-3 shrink-0" />

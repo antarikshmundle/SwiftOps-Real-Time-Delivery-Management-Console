@@ -10,6 +10,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    false,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -113,6 +114,8 @@ class Order(Base):
     status: Mapped[str] = mapped_column(
         String(20), default="placed", server_default="placed", index=True, nullable=False
     )
+    # Added in Phase 6; database.ensure_schema() back-fills the column on existing deployments.
+    is_priority: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, server_default=func.now(), index=True, nullable=False
     )

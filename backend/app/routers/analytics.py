@@ -1,20 +1,80 @@
+import csv
+import io
+from collections.abc import Iterator
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth import require_admin
 from app.database import get_db
-from app.models import ACTIVE_ORDER_STATUSES, ORDER_STATUSES, Order, Rider
+from app.models import ACTIVE_ORDER_STATUSES, ORDER_STATUSES, Order, Rider, utcnow
 from app.schemas import AnalyticsOut, RiderStats
+from app.services.queries import order_load_options
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"], dependencies=[Depends(require_admin)])
+
+CSV_COLUMNS = [
+    "order_id", "store", "rider", "customer_name", "amount", "status",
+    "is_priority", "created_at", "delivered_at", "delivery_seconds",
+]
 
 
 def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _iso(dt: datetime | None) -> str:
+    return _aware(dt).isoformat().replace("+00:00", "Z") if dt else ""
+
+
+def _csv_safe(value: str) -> str:
+    # Neutralise spreadsheet formula injection in free-text cells.
+    return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
+
+
+def _csv_rows(rows: list[list[str]]) -> Iterator[str]:
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(CSV_COLUMNS)
+    for i, row in enumerate(rows, 1):
+        writer.writerow(row)
+        if i % 500 == 0:
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate()
+    yield buf.getvalue()
+
+
+@router.get("/export", response_class=StreamingResponse)
+async def export_csv(db: AsyncSession = Depends(get_db)) -> StreamingResponse:
+    orders = (await db.scalars(select(Order).options(*order_load_options()).order_by(Order.id))).all()
+    rows = []
+    for o in orders:
+        delivery = (
+            f"{(_aware(o.delivered_at) - _aware(o.created_at)).total_seconds():.0f}" if o.delivered_at else ""
+        )
+        rows.append([
+            str(o.id),
+            _csv_safe(o.store.name),
+            _csv_safe(o.rider.name) if o.rider else "",
+            _csv_safe(o.customer_name),
+            f"{o.amount:.2f}",
+            o.status,
+            "true" if o.is_priority else "false",
+            _iso(o.created_at),
+            _iso(o.delivered_at),
+            delivery,
+        ])
+    filename = f"swiftops-orders-{utcnow():%Y%m%d-%H%M%S}.csv"
+    return StreamingResponse(
+        _csv_rows(rows),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+    )
 
 
 @router.get("", response_model=AnalyticsOut)

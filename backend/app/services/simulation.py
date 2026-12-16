@@ -41,7 +41,7 @@ async def retry_assignments(db: AsyncSession) -> set[int]:
         await db.scalars(
             select(Order.id)
             .where(Order.status == "accepted", Order.rider_id.is_(None))
-            .order_by(Order.accepted_at.asc(), Order.id.asc())
+            .order_by(Order.is_priority.desc(), Order.accepted_at.asc(), Order.id.asc())
         )
     ).all()
     assigned: set[int] = set()
@@ -59,7 +59,7 @@ async def move_riders(db: AsyncSession) -> tuple[set[int], bool]:
             lock_rows(
                 select(Order)
                 .where(Order.status.in_(ACTIVE_ORDER_STATUSES), Order.rider_id.is_not(None))
-                .order_by(Order.accepted_at.asc(), Order.id.asc()),
+                .order_by(Order.is_priority.desc(), Order.accepted_at.asc(), Order.id.asc()),
                 db,
             )
             .options(*order_load_options())

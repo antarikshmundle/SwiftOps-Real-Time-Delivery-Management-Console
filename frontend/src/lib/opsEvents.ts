@@ -1,7 +1,17 @@
 import { AUTO_CANCEL_SECONDS, type OrderDetail, type Rider } from "./types";
 import { fmtDuration, toMs } from "./utils";
 
-export type OpsEventKind = "placed" | "accepted" | "assigned" | "picked_up" | "delivered" | "auto_cancelled" | "cancelled" | "online" | "offline";
+export type OpsEventKind =
+  | "placed"
+  | "accepted"
+  | "assigned"
+  | "picked_up"
+  | "delivered"
+  | "auto_cancelled"
+  | "cancelled"
+  | "priority"
+  | "online"
+  | "offline";
 
 export interface OpsEvent {
   id: string;
@@ -31,7 +41,11 @@ export function orderEvent(before: OrderDetail | undefined, o: OrderDetail, ride
       ? make("placed", `#${o.id} placed · ${o.customer_name} via ${o.store.name}`, ref)
       : null;
   }
-  if (before.status === o.status) return null;
+  if (before.status === o.status) {
+    return before.is_priority !== o.is_priority
+      ? make("priority", o.is_priority ? `#${o.id} flagged PRIORITY · jumps the dispatch queue` : `#${o.id} priority removed`, ref)
+      : null;
+  }
 
   switch (o.status) {
     case "accepted":

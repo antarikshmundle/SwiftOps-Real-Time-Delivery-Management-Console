@@ -95,6 +95,24 @@ async def accept_order(db: AsyncSession, order_id: int) -> Order:
     return order
 
 
+PRIORITY_TOGGLE_STATUSES = frozenset({"placed", "accepted", "rider_assigned", "picked_up"})
+
+
+async def toggle_priority(db: AsyncSession, order_id: int) -> Order:
+    """Flip is_priority on a not-yet-finished order. Priority orders are retried and served first."""
+    order = await db.scalar(lock_rows(select(Order).where(Order.id == order_id), db))
+    if order is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+    if order.status not in PRIORITY_TOGGLE_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Priority can only be changed on active orders (status is {order.status})",
+        )
+    order.is_priority = not order.is_priority
+    await db.flush()
+    return order
+
+
 async def cancel_order(db: AsyncSession, order_id: int) -> Order:
     order = await db.scalar(lock_rows(select(Order).where(Order.id == order_id), db))
     if order is None:

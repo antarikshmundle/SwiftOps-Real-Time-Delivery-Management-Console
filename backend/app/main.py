@@ -44,6 +44,7 @@ fastapi_app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"] if _wildcard_cors else settings.cors_origins_list,
     allow_credentials=not _wildcard_cors,
+    expose_headers=["Content-Disposition"],  # lets the SPA read the CSV export filename
     allow_methods=["*"],
     allow_headers=["*"],
 )
