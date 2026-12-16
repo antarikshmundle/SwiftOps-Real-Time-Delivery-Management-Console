@@ -1,0 +1,111 @@
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.database import Base
+
+USER_ROLES = ("admin", "rider")
+ORDER_STATUSES = ("placed", "accepted", "rider_assigned", "picked_up", "delivered", "cancelled")
+ACTIVE_ORDER_STATUSES = ("rider_assigned", "picked_up")
+
+
+def _in(col: str, values: tuple[str, ...]) -> str:
+    return f"{col} IN ({', '.join(repr(v) for v in values)})"
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (CheckConstraint(_in("role", USER_ROLES), name="ck_users_role"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(10), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    rider: Mapped["Rider | None"] = relationship(back_populates="user", uselist=False)
+
+
+class Store(Base):
+    __tablename__ = "stores"
+    __table_args__ = (
+        CheckConstraint("lat >= -90 AND lat <= 90", name="ck_stores_lat"),
+        CheckConstraint("lng >= -180 AND lng <= 180", name="ck_stores_lng"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    address: Mapped[str] = mapped_column(String(255), nullable=False)
+    lat: Mapped[float] = mapped_column(Float, nullable=False)
+    lng: Mapped[float] = mapped_column(Float, nullable=False)
+
+    orders: Mapped[list["Order"]] = relationship(back_populates="store")
+
+
+class Rider(Base):
+    __tablename__ = "riders"
+    __table_args__ = (
+        CheckConstraint(
+            "active_orders_count >= 0 AND active_orders_count <= 2",
+            name="ck_riders_active_orders_count",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    current_lat: Mapped[float] = mapped_column(Float, nullable=False)
+    current_lng: Mapped[float] = mapped_column(Float, nullable=False)
+    is_online: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+    active_orders_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+
+    user: Mapped[User] = relationship(back_populates="rider")
+    orders: Mapped[list["Order"]] = relationship(back_populates="rider")
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint(_in("status", ORDER_STATUSES), name="ck_orders_status"),
+        CheckConstraint("amount > 0", name="ck_orders_amount_positive"),
+        CheckConstraint("customer_lat >= -90 AND customer_lat <= 90", name="ck_orders_lat"),
+        CheckConstraint("customer_lng >= -180 AND customer_lng <= 180", name="ck_orders_lng"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="RESTRICT"), index=True, nullable=False)
+    rider_id: Mapped[int | None] = mapped_column(
+        ForeignKey("riders.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    customer_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    customer_lat: Mapped[float] = mapped_column(Float, nullable=False)
+    customer_lng: Mapped[float] = mapped_column(Float, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), default="placed", server_default="placed", index=True, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    picked_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    store: Mapped[Store] = relationship(back_populates="orders")
+    rider: Mapped[Rider | None] = relationship(back_populates="orders")
