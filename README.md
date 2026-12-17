@@ -132,6 +132,7 @@ Payload: `{ ts, orders: OrderDetail[] (changed only), riders: RiderBrief[], stor
 | `GET` | `/api/orders?status=` | admin | Orders with store and rider details; optional status filter |
 | `POST` | `/api/orders` | admin | Create an order in `placed` |
 | `POST` | `/api/orders/simulate-rush` | admin | Place 5 random `placed` orders across the stores |
+| `POST` | `/api/orders/bulk-accept` | admin | Atomically accepts the 10 oldest `placed` orders under the dispatch lock, auto-assigning each one (the 2-order cap still applies; extras wait as `accepted`). Returns `{accepted_count, assigned_count, waiting_count, order_ids}`. |
 | `POST` | `/api/orders/{id}/accept` | admin | `placed` → `accepted`, then auto-assign |
 | `POST` | `/api/orders/{id}/cancel` | admin | Only from `placed` or `accepted`; otherwise 400 |
 | `POST` | `/api/orders/{id}/priority` | admin | Toggle `is_priority` on active orders (`placed` through `picked_up`); otherwise 400 |
@@ -221,7 +222,7 @@ The 10 seeded `placed` orders start with fresh timestamps. They are auto-cancell
 ## Tests and CI
 
 ```bash
-cd backend && pytest -q                   # 37 tests on a throwaway SQLite DB; the simulation loop is off
+cd backend && pytest -q                   # 38 tests on a throwaway SQLite DB; the simulation loop is off
 cd frontend && npm ci && npm run build    # strict TypeScript type-check plus production bundle
 ```
 
@@ -239,6 +240,7 @@ The tests cover:
 - smart waypoint sequencing and live ETA
 - surge thresholds
 - force-reassign, including rejection when the target is at capacity or offline
+- bulk-accept: 10 oldest orders accepted, the 2-order cap holds, and extras wait as `accepted`
 
 `.github/workflows/ci.yml` runs on every push and pull request to `main`:
 
