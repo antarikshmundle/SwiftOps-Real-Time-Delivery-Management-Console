@@ -35,6 +35,7 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 # create_all() never alters existing tables, so columns introduced after first deploy go here.
 _ADDITIVE_COLUMNS: list[tuple[str, str, dict[str, str]]] = [
     ("orders", "is_priority", {"postgresql": "BOOLEAN NOT NULL DEFAULT false", "default": "BOOLEAN NOT NULL DEFAULT 0"}),
+    ("orders", "cancelled_at", {"postgresql": "TIMESTAMP WITH TIME ZONE", "default": "DATETIME"}),
 ]
 
 

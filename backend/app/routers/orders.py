@@ -10,8 +10,8 @@ from app.database import get_db
 from app.models import Order, Store
 from app.realtime import broadcast_state
 from app.seed import CUSTOMERS
-from app.schemas import OrderCreate, OrderDetail, OrderStatus, ReassignRequest
-from app.services.dispatch import accept_order, cancel_order, dispatch_lock, reassign_order, toggle_priority
+from app.schemas import BulkAcceptResult, OrderCreate, OrderDetail, OrderStatus, ReassignRequest
+from app.services.dispatch import accept_order, bulk_accept_orders, cancel_order, dispatch_lock, reassign_order, toggle_priority
 from app.services.queries import order_load_options
 
 router = APIRouter(prefix="/api/orders", tags=["orders"], dependencies=[Depends(require_admin)])
@@ -89,6 +89,19 @@ async def simulate_rush(db: AsyncSession = Depends(get_db)):
     ).all()
     await broadcast_state(ids)
     return result
+
+
+@router.post("/bulk-accept", response_model=BulkAcceptResult)
+async def bulk_accept(db: AsyncSession = Depends(get_db)):
+    """Atomically accept up to 10 oldest placed orders; each runs normal auto-assign (2-order cap holds)."""
+    async with dispatch_lock:
+        ids, assigned = await bulk_accept_orders(db)
+        await db.commit()
+    if ids:
+        await broadcast_state(ids, riders_moved=assigned > 0)
+    return BulkAcceptResult(
+        accepted_count=len(ids), assigned_count=assigned, waiting_count=len(ids) - assigned, order_ids=ids
+    )
 
 
 @router.post("/{order_id}/accept", response_model=OrderDetail)

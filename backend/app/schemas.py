@@ -91,6 +91,13 @@ class OrderCreate(BaseModel):
     amount: Amount
 
 
+class BulkAcceptResult(BaseModel):
+    accepted_count: int
+    assigned_count: int
+    waiting_count: int
+    order_ids: list[int] = []
+
+
 class ReassignRequest(BaseModel):
     rider_id: int | None = Field(default=None, gt=0)  # omit -> nearest eligible rider
 
@@ -110,6 +117,7 @@ class OrderOut(ORMModel):
     accepted_at: UtcDatetime | None
     picked_up_at: UtcDatetime | None
     delivered_at: UtcDatetime | None
+    cancelled_at: UtcDatetime | None = None
 
 
 class OrderDetail(OrderOut):

@@ -38,6 +38,8 @@ def transition(order: Order, target: str) -> None:
             detail=f"Invalid status transition: {order.status} -> {target}",
         )
     order.status = target
+    if target == "cancelled":
+        order.cancelled_at = utcnow()
 
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -93,6 +95,29 @@ async def accept_order(db: AsyncSession, order_id: int) -> Order:
     await db.flush()
     await auto_assign_order(db, order.id)
     return order
+
+
+BULK_ACCEPT_LIMIT = 10
+
+
+async def bulk_accept_orders(db: AsyncSession, limit: int = BULK_ACCEPT_LIMIT) -> tuple[list[int], int]:
+    """Accept up to `limit` oldest placed orders, auto-assigning each in turn. Caller holds dispatch_lock
+    and commits. Orders that find no free rider slot stay 'accepted' for the simulation retry loop.
+    Returns (accepted order ids, number assigned)."""
+    ids = (
+        await db.scalars(
+            lock_rows(
+                select(Order.id).where(Order.status == "placed").order_by(Order.created_at, Order.id).limit(limit),
+                db,
+            )
+        )
+    ).all()
+    assigned = 0
+    for oid in ids:
+        await accept_order(db, oid)
+        order = await db.get(Order, oid)
+        assigned += order is not None and order.rider_id is not None
+    return list(ids), assigned
 
 
 def pick_next_task(rider: Rider, orders: list[Order]) -> Order:

@@ -1,4 +1,4 @@
-import { Ban, Check, Clock, Flame, MapPin, Search, Shuffle, Star, Timer, Truck, X } from "lucide-react";
+import { Ban, Check, CheckCheck, ChevronDown, Clock, Flame, MapPin, Search, Shuffle, Star, Timer, Truck, X } from "lucide-react";
 import { memo, useDeferredValue, useMemo, useState } from "react";
 import { AUTO_CANCEL_SECONDS, type OrderDetail, type OrderStatus, type Rider, type Store } from "../lib/types";
 import { byDispatchOrder, cx, fmtClock, fmtDuration, fmtMoney, timeAgo, toMs } from "../lib/utils";
@@ -38,6 +38,8 @@ interface Props {
   onTogglePriority: (id: number) => void;
   onReassign: (id: number) => void;
   onSelectRider: (id: number) => void;
+  onBulkAccept: () => void;
+  bulkAccepting: boolean;
 }
 
 export default function OrdersBoard({
@@ -51,6 +53,8 @@ export default function OrdersBoard({
   onTogglePriority,
   onReassign,
   onSelectRider,
+  onBulkAccept,
+  bulkAccepting,
 }: Props) {
   const [tab, setTab] = useState<OrderStatus>("placed");
   const [query, setQuery] = useState("");
@@ -132,6 +136,25 @@ export default function OrdersBoard({
           </button>
         ))}
       </div>
+
+      {tab === "placed" && (
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/40 px-3 py-1.5">
+          <span className="text-[11px] text-slate-400">
+            {grouped.placed.length} awaiting acceptance{filtering && " (filtered)"}
+            <span className="hidden text-slate-600 sm:inline"> · bulk takes the 10 oldest</span>
+          </span>
+          <Button
+            size="sm"
+            variant="primary"
+            loading={bulkAccepting}
+            disabled={orders.every((o) => o.status !== "placed")}
+            onClick={onBulkAccept}
+            title="Accept up to 10 oldest placed orders and auto-assign riders (2-order cap enforced server-side)"
+          >
+            {!bulkAccepting && <CheckCheck className="h-3.5 w-3.5" />} Accept All Placed
+          </Button>
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
         {list.length === 0 && (
@@ -311,6 +334,8 @@ const OrderCard = memo(function OrderCard({
         </div>
       )}
 
+      <StatusTimeline order={o} />
+
       {canCancel && (
         <div className="mt-3 flex gap-2">
           {o.status === "placed" && (
@@ -326,3 +351,80 @@ const OrderCard = memo(function OrderCard({
     </article>
   );
 });
+
+const TIME_FMT = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const DATE_FMT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
+function fmtStamp(iso: string): string {
+  const d = new Date(toMs(iso));
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return sameDay ? TIME_FMT.format(d) : `${DATE_FMT.format(d)} ${TIME_FMT.format(d)}`;
+}
+
+type Step = { key: string; label: string; at: string | null | undefined; tone: string };
+
+function timelineSteps(o: OrderDetail): Step[] {
+  const steps: Step[] = [
+    { key: "placed", label: "Placed", at: o.created_at, tone: "bg-sky-400" },
+    { key: "accepted", label: "Accepted", at: o.accepted_at, tone: "bg-amber-400" },
+  ];
+  if (o.status === "cancelled") {
+    steps.push({ key: "cancelled", label: "Cancelled", at: o.cancelled_at, tone: "bg-rose-400" });
+    return steps.filter((s) => s.key !== "accepted" || s.at); // never-accepted cancels skip that step
+  }
+  steps.push(
+    { key: "picked_up", label: "Picked Up", at: o.picked_up_at, tone: "bg-violet-400" },
+    { key: "delivered", label: "Delivered", at: o.delivered_at, tone: "bg-emerald-400" },
+  );
+  return steps;
+}
+
+/** Expandable per-order status timeline: Placed -> Accepted -> Picked Up -> Delivered (or Cancelled). */
+function StatusTimeline({ order: o }: { order: OrderDetail }) {
+  const [open, setOpen] = useState(false);
+  const steps = timelineSteps(o);
+  const done = steps.filter((s) => s.at).length;
+  return (
+    <div className="mt-2 border-t border-slate-800/70 pt-1.5">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label={`${open ? "Hide" : "Show"} status timeline for order ${o.id}`}
+        className="flex w-full items-center gap-1.5 text-[11px] text-slate-500 hover:text-slate-300"
+      >
+        <span className="flex gap-0.5" aria-hidden>
+          {steps.map((s) => (
+            <span key={s.key} className={cx("h-1 w-3 rounded-full", s.at ? s.tone : "bg-slate-700")} />
+          ))}
+        </span>
+        Timeline · {done}/{steps.length}
+        <ChevronDown className={cx("ml-auto h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
+      </button>
+      {open && (
+        <ol className="relative mt-2 ml-1.5 space-y-2 border-l border-slate-800 pl-3">
+          {steps.map((s, i) => {
+            const prev = steps.slice(0, i).reverse().find((p) => p.at);
+            const delta = s.at && prev?.at ? (toMs(s.at) - toMs(prev.at)) / 1000 : null;
+            return (
+              <li key={s.key} className="relative">
+                <span
+                  className={cx(
+                    "absolute top-1 -left-[17px] h-2 w-2 rounded-full ring-2 ring-slate-900",
+                    s.at ? s.tone : "bg-slate-700",
+                  )}
+                />
+                <div className="flex items-baseline justify-between gap-2 text-[11px]">
+                  <span className={s.at ? "font-medium text-slate-200" : "text-slate-600"}>{s.label}</span>
+                  <span className="font-mono text-slate-400">
+                    {s.at ? fmtStamp(s.at) : "—"}
+                    {delta != null && delta >= 0 && <span className="ml-1.5 text-slate-600">+{fmtDuration(delta)}</span>}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
+  );
+}

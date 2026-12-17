@@ -56,6 +56,7 @@ export interface Order {
   accepted_at: string | null;
   picked_up_at: string | null;
   delivered_at: string | null;
+  cancelled_at?: string | null;
 }
 
 export interface OrderDetail extends Order {
@@ -106,3 +107,10 @@ export const AUTO_CANCEL_SECONDS = 120;
 export const MAX_ACTIVE_ORDERS = 2;
 
 export const isActive = (o: Pick<Order, "status">) => ACTIVE_STATUSES.includes(o.status);
+
+export interface BulkAcceptResult {
+  accepted_count: number;
+  assigned_count: number;
+  waiting_count: number;
+  order_ids: number[];
+}

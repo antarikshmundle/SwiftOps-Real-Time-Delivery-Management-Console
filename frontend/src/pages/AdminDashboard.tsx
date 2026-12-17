@@ -12,6 +12,7 @@ import { api, errorMessage } from "../lib/api";
 import { useLiveSocket, useNow, useToast } from "../lib/hooks";
 import { orderEvent, riderEvent, type OpsEvent } from "../lib/opsEvents";
 import {
+  type BulkAcceptResult,
   isActive,
   MAX_ACTIVE_ORDERS,
   type OrderDetail,
@@ -179,6 +180,26 @@ export default function AdminDashboard() {
   const onCancel = useCallback((id: number) => void orderAction(id, "cancel"), [orderAction]);
   const onTogglePriority = useCallback((id: number) => void orderAction(id, "priority"), [orderAction]);
   const onReassign = useCallback((id: number) => void orderAction(id, "reassign"), [orderAction]);
+
+  const [bulkAccepting, setBulkAccepting] = useState(false);
+  const bulkAccept = useCallback(async () => {
+    if (!token) return;
+    setBulkAccepting(true);
+    try {
+      const r = await api<BulkAcceptResult>("/api/orders/bulk-accept", { method: "POST", token });
+      if (!r.accepted_count) showToast("No placed orders to accept", "info");
+      else
+        showToast(
+          `Accepted ${r.accepted_count} • ${r.assigned_count} assigned, ${r.waiting_count} waiting`,
+          r.waiting_count ? "info" : "success",
+        );
+      // Order/rider state arrives via the server's state_update broadcast.
+    } catch (err) {
+      showToast(errorMessage(err), "error");
+    } finally {
+      setBulkAccepting(false);
+    }
+  }, [token, showToast]);
 
   // Keyboard shortcuts: N = new order, A = analytics, Esc = close drawers/modals.
   useEffect(() => {
@@ -373,6 +394,8 @@ export default function AdminDashboard() {
             onCancel={onCancel}
             onTogglePriority={onTogglePriority}
             onReassign={onReassign}
+            onBulkAccept={bulkAccept}
+            bulkAccepting={bulkAccepting}
             onSelectRider={setSelectedRiderId}
           />
           <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800 px-3 py-1.5">

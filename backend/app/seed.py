@@ -85,7 +85,8 @@ def build_orders(rng: random.Random, stores: list[Store], riders: list[Rider], n
     for _ in range(PLAN["cancelled"]):
         created = now - timedelta(seconds=rng.uniform(3600, 7 * 86400))
         accepted = created + timedelta(seconds=rng.uniform(30, 120)) if rng.random() < 0.4 else None
-        new("cancelled", rng.choice(stores), created_at=created, accepted_at=accepted)
+        new("cancelled", rng.choice(stores), created_at=created, accepted_at=accepted,
+            cancelled_at=(accepted or created) + timedelta(seconds=120))
 
     for _ in range(PLAN["placed"]):  # fresh, so the 120s auto-cancel doesn't fire immediately
         new("placed", rng.choice(stores), created_at=now - timedelta(seconds=rng.uniform(0, 30)))

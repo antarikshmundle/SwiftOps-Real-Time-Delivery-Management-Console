@@ -143,6 +143,7 @@ class Order(Base):
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     picked_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # Phase 8 (additive)
 
     store: Mapped[Store] = relationship(back_populates="orders")
     rider: Mapped[Rider | None] = relationship(back_populates="orders")
