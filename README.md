@@ -2,11 +2,14 @@
 
 A real-time operations console for hyperlocal delivery in Nagpur. Admins create and accept orders, watch riders move on a live map and track analytics. Riders see their own assignments update instantly. **All dispatch logic runs on the server.** The browser only renders state pushed over Socket.IO.
 
-| | |
-|---|---|
-| 🌐 **Live Frontend URL (Vercel)** | `https://<your-app>.vercel.app` |
-| 🔌 **Live Backend API URL (Render)** | `https://<your-api>.onrender.com` (docs at `/docs`) |
-| 🎬 **Demo Video Link** | `https://<your-demo-video-link>` |
+## 🚀 Live Links & Demo
+
+<table>
+  <tr><td>🌐 <b>Live Frontend (Vercel)</b></td><td><a href="https://swift-ops-real-time-delivery-manage.vercel.app/">swift-ops-real-time-delivery-manage.vercel.app</a></td></tr>
+  <tr><td>🎬 <b>Demo Video (Google Drive)</b></td><td><a href="https://drive.google.com/drive/folders/16YKiBkJkbuUY80MF2xVE9YgwoUOhR8dd?usp=sharing">Watch the demo</a></td></tr>
+  <tr><td>💻 <b>GitHub Repository</b></td><td><a href="https://github.com/antarikshmundle/SwiftOps-Real-Time-Delivery-Management-Console">antarikshmundle/SwiftOps-Real-Time-Delivery-Management-Console</a></td></tr>
+  <tr><td>👤 <b>Portfolio</b></td><td><a href="https://antariksh-portfolio-six.vercel.app/">antariksh-portfolio-six.vercel.app</a></td></tr>
+</table>
 
 ![CI](https://github.com/antarikshmundle/SwiftOps-Real-Time-Delivery-Management-Console/actions/workflows/ci.yml/badge.svg)
 
