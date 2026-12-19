@@ -325,3 +325,5 @@ The business-rule constants (`MAX_ACTIVE_ORDERS_PER_RIDER=2`, `AUTO_CANCEL_SECON
 - **Render free tier:** the service sleeps after about 15 minutes idle, so the first request takes around 30–60 s and the simulation pauses while asleep. Free Postgres instances expire after 30 days.
 - **Map tiles** come from the public OpenStreetMap servers, which is fine for demos. Use a tile provider for real traffic.
 - **Rider speed** (about 65 m/s) is deliberately unrealistic so full delivery cycles fit into a short demo.
+
+<!-- Final submission check: Dec 19, 2026 -->
